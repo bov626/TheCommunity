@@ -25,6 +25,7 @@ import type {
   TestSubmission,
 } from "@shared/schema";
 import { supabase } from "./supabase";
+import { isUiPreviewMode } from "./previewMode";
 
 const API_BASE = "/api";
 
@@ -32,17 +33,19 @@ export async function apiFetch(
   url: string,
   options?: RequestInit,
 ): Promise<Response> {
-  const {
-    data: { session },
-  } = await supabase.auth.getSession();
-  const token = session?.access_token;
-
   const headers: HeadersInit = {
     ...(options?.headers || {}),
   };
 
-  if (token) {
-    (headers as Record<string, string>)["Authorization"] = `Bearer ${token}`;
+  const preview = await isUiPreviewMode();
+  if (!preview && supabase) {
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    const token = session?.access_token;
+    if (token) {
+      (headers as Record<string, string>)["Authorization"] = `Bearer ${token}`;
+    }
   }
 
   return fetch(url, {

@@ -17,7 +17,20 @@ Individual job-search community platform. **Separate Supabase project and databa
 - Review queue (community roadmap vote)
 - Resume writer role
 
-## Setup
+## UI preview (no Supabase yet)
+
+If you have **not** created a Supabase project, the app still runs:
+
+- Leave `SUPABASE_URL` and related secrets **unset** on Replit (or locally).
+- The server auto-enables **UI preview mode** with mock data.
+- You land straight in the app as a demo member (`Alex Rivera`) — no login, no crash.
+- A yellow banner at the top reminds you it is preview-only.
+
+When you are happy with the UI, create Supabase and add secrets; preview mode turns off automatically.
+
+To force preview even with secrets set: `UI_PREVIEW_MODE=true`
+
+## Setup (real backend)
 
 1. Create a **new** Supabase project.
 2. Run `supabase/schema.sql` in the SQL editor.

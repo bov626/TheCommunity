@@ -1,5 +1,5 @@
 import type { Request, Response, NextFunction } from "express";
-import { supabase } from "./supabase";
+import { supabase, isSupabaseConfigured } from "./supabase";
 import { memberStorage, type MemberRow } from "./memberStorage";
 
 export type MemberRequest = Request & {
@@ -13,6 +13,9 @@ export async function requireMember(
   next: NextFunction,
 ) {
   try {
+    if (!isSupabaseConfigured || !supabase) {
+      return res.status(503).json({ error: "Supabase not configured" });
+    }
     const authHeader = req.headers.authorization;
     if (!authHeader?.startsWith("Bearer ")) {
       return res.status(401).json({ error: "Unauthorized" });

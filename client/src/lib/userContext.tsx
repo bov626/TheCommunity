@@ -8,6 +8,7 @@ import {
 import { useAuth } from "@/hooks/use-auth";
 import { useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "./api";
+import { isUiPreviewMode, PREVIEW_MEMBER_ID } from "./previewMode";
 
 type AppUser = {
   id: string;
@@ -23,6 +24,7 @@ interface UserContextType {
   logout: () => void;
   isAuthenticated: boolean;
   isLoading: boolean;
+  isPreviewMode: boolean;
 }
 
 const UserContext = createContext<UserContextType | undefined>(undefined);
@@ -37,21 +39,36 @@ export function UserProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [appUser, setAppUser] = useState<AppUser | null>(null);
   const [roleLoading, setRoleLoading] = useState(true);
+  const [previewMode, setPreviewMode] = useState(false);
 
   useEffect(() => {
-    if (!authUser?.email) {
-      setAppUser(null);
-      setRoleLoading(false);
-      return;
-    }
+    const load = async () => {
+      const preview = await isUiPreviewMode();
+      setPreviewMode(preview);
 
-    const loadMember = async () => {
+      if (preview) {
+        setAppUser({
+          id: PREVIEW_MEMBER_ID,
+          name: "Alex Rivera",
+          email: "preview@jumpseat.com",
+          role: "Member",
+          avatar: null,
+        });
+        setRoleLoading(false);
+        return;
+      }
+
+      if (!authUser?.email) {
+        setAppUser(null);
+        setRoleLoading(false);
+        return;
+      }
+
       setRoleLoading(true);
       try {
         const res = await apiFetch("/api/me");
         if (!res.ok) {
           setAppUser(null);
-          setRoleLoading(false);
           return;
         }
         const member = await res.json();
@@ -69,7 +86,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
       setRoleLoading(false);
     };
 
-    loadMember();
+    load();
   }, [authUser]);
 
   const logout = () => {
@@ -83,8 +100,9 @@ export function UserProvider({ children }: { children: ReactNode }) {
       value={{
         currentUser: appUser,
         logout,
-        isAuthenticated: authAuthenticated && appUser !== null,
+        isAuthenticated: previewMode || (authAuthenticated && appUser !== null),
         isLoading: authLoading || roleLoading,
+        isPreviewMode: previewMode,
       }}
     >
       {children}

@@ -1,8 +1,17 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabase";
 import type { User } from "@shared/models/auth";
+import { isUiPreviewMode, PREVIEW_USER } from "@/lib/previewMode";
 
 async function fetchUser(): Promise<User | null> {
+  if (await isUiPreviewMode()) {
+    return PREVIEW_USER;
+  }
+
+  if (!supabase) {
+    return null;
+  }
+
   const {
     data: { session },
     error,
@@ -29,7 +38,13 @@ async function fetchUser(): Promise<User | null> {
 }
 
 async function logout(): Promise<void> {
-  await supabase.auth.signOut();
+  if (await isUiPreviewMode()) {
+    window.location.href = "/";
+    return;
+  }
+  if (supabase) {
+    await supabase.auth.signOut();
+  }
   window.location.href = "/";
 }
 
