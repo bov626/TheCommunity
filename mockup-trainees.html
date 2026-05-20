@@ -1,0 +1,691 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Trainees Page Mockup — Test Passers Tab</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #000; color: #fafafa; }
+
+    :root {
+      --red: #dc2626;
+      --red-light: #ef4444;
+      --red-dim: rgba(220, 38, 38, 0.1);
+      --red-border: rgba(220, 38, 38, 0.3);
+    }
+
+    /* Sidebar */
+    .sidebar {
+      position: fixed; left: 0; top: 0; bottom: 0; width: 240px;
+      background: #0a0a0a; border-right: 1px solid rgba(255,255,255,0.08);
+      display: flex; flex-direction: column; padding: 20px 10px;
+    }
+    .sidebar .logo { padding: 8px 12px; margin-bottom: 28px; font-size: 17px; font-weight: 800; color: var(--red); letter-spacing: -0.3px; }
+    .sidebar a {
+      display: flex; align-items: center; gap: 10px; padding: 9px 12px;
+      border-radius: 8px; color: #71717a; text-decoration: none; font-size: 13px; font-weight: 500;
+      transition: all 0.12s;
+    }
+    .sidebar a:hover { background: rgba(255,255,255,0.04); color: #d4d4d8; }
+    .sidebar a.active { background: var(--red-dim); color: var(--red-light); font-weight: 600; }
+    .sidebar .dot { width: 6px; height: 6px; border-radius: 50%; }
+
+    /* Main */
+    .main { margin-left: 240px; padding: 32px 40px; max-width: 1200px; }
+
+    .page-header { margin-bottom: 24px; display: flex; justify-content: space-between; align-items: flex-start; }
+    .page-title { font-size: 28px; font-weight: 700; letter-spacing: -0.5px; }
+    .page-subtitle { font-size: 14px; color: #52525b; margin-top: 4px; }
+
+    .btn-primary {
+      padding: 8px 18px; border-radius: 8px; font-size: 13px; font-weight: 600;
+      border: none; background: var(--red); color: white; cursor: pointer; transition: background 0.15s;
+    }
+    .btn-primary:hover { background: var(--red-light); }
+
+    /* Tabs */
+    .tabs { display: flex; gap: 4px; background: #111; padding: 4px; border-radius: 10px; width: fit-content; margin-bottom: 24px; border: 1px solid rgba(255,255,255,0.08); }
+    .tab {
+      padding: 6px 18px; border-radius: 7px; font-size: 13px; font-weight: 500;
+      cursor: pointer; color: #71717a; border: none; background: none; transition: all 0.12s;
+    }
+    .tab:hover { color: #a1a1aa; }
+    .tab.active { background: #000; color: #fafafa; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
+
+    /* Table */
+    .table-wrap { border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; overflow: hidden; background: #111; }
+    table { width: 100%; border-collapse: collapse; }
+    th {
+      text-align: left; padding: 11px 16px; font-size: 11px; font-weight: 600;
+      color: #52525b; text-transform: uppercase; letter-spacing: 0.06em;
+      background: #0a0a0a; border-bottom: 1px solid rgba(255,255,255,0.08);
+    }
+    td { padding: 13px 16px; font-size: 14px; border-bottom: 1px solid rgba(255,255,255,0.04); }
+    tr:last-child td { border-bottom: none; }
+    tbody tr { cursor: pointer; transition: background 0.1s; }
+    tbody tr:hover td { background: rgba(255,255,255,0.025); }
+
+    .name { font-weight: 600; color: #fafafa; }
+    .score { font-weight: 600; }
+    .score.green { color: #4ade80; }
+    .score.yellow { color: #facc15; }
+    .score.red { color: #f87171; }
+    .subtle { color: #3f3f46; font-size: 13px; }
+
+    .badge-invited {
+      display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 999px; font-size: 11px;
+      font-weight: 600; background: rgba(74,222,128,0.08); color: #6ee7b7; border: 1px solid rgba(74,222,128,0.2);
+    }
+    .badge-invited::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: #4ade80; }
+
+    .click-hint { color: #3f3f46; font-size: 12px; }
+
+    /* Pagination */
+    .pagination { display: flex; align-items: center; justify-content: space-between; padding: 16px 0; }
+    .pagination .info { font-size: 13px; color: #52525b; }
+    .pagination .btns { display: flex; gap: 8px; }
+    .pagination .btns button {
+      padding: 6px 14px; border-radius: 6px; font-size: 12px; font-weight: 500;
+      border: 1px solid rgba(255,255,255,0.08); background: #111; color: #71717a; cursor: pointer;
+      transition: all 0.12s;
+    }
+    .pagination .btns button:hover:not(:disabled) { background: #1a1a1a; color: #d4d4d8; }
+    .pagination .btns button:disabled { opacity: 0.35; cursor: not-allowed; }
+
+    /* ===== OVERLAY + DETAIL PANEL ===== */
+    .overlay {
+      display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.55);
+      z-index: 100; backdrop-filter: blur(3px);
+    }
+    .overlay.open { display: block; }
+
+    .detail-panel {
+      position: fixed; top: 0; right: -540px; bottom: 0; width: 540px;
+      background: #0a0a0a; border-left: 1px solid rgba(255,255,255,0.08);
+      z-index: 101; transition: right 0.22s ease; display: flex; flex-direction: column;
+    }
+    .detail-panel.open { right: 0; }
+
+    .panel-header {
+      padding: 24px 24px 18px; border-bottom: 1px solid rgba(255,255,255,0.08);
+      display: flex; justify-content: space-between; align-items: flex-start; flex-shrink: 0;
+    }
+    .panel-close {
+      background: none; border: 1px solid rgba(255,255,255,0.08); color: #52525b; cursor: pointer;
+      font-size: 16px; width: 30px; height: 30px; border-radius: 6px;
+      display: flex; align-items: center; justify-content: center; transition: all 0.12s;
+    }
+    .panel-close:hover { background: rgba(255,255,255,0.05); color: #d4d4d8; border-color: rgba(255,255,255,0.15); }
+    .panel-name { font-size: 20px; font-weight: 700; letter-spacing: -0.3px; }
+    .panel-meta { font-size: 12px; color: #52525b; margin-top: 3px; display: flex; align-items: center; gap: 6px; }
+    .panel-meta .sep { color: #27272a; }
+
+    .panel-body { padding: 24px; flex: 1; overflow-y: auto; }
+
+    /* Score grid */
+    .score-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 28px; }
+    .score-card {
+      background: #111; border: 1px solid rgba(255,255,255,0.06); border-radius: 10px;
+      padding: 14px 10px; text-align: center;
+    }
+    .score-card .label { font-size: 10px; color: #52525b; text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 6px; }
+    .score-card .value { font-size: 20px; font-weight: 700; }
+    .score-card .sub { font-size: 10px; color: #3f3f46; margin-top: 2px; }
+
+    /* Sections */
+    .section { margin-bottom: 28px; }
+    .section-title {
+      font-size: 11px; font-weight: 600; color: #52525b; text-transform: uppercase;
+      letter-spacing: 0.06em; margin-bottom: 12px; padding-bottom: 8px;
+      border-bottom: 1px solid rgba(255,255,255,0.05);
+    }
+
+    /* MC question rows */
+    .q-row {
+      display: flex; align-items: flex-start; gap: 10px; padding: 9px 0;
+      border-bottom: 1px solid rgba(255,255,255,0.03); font-size: 13px;
+    }
+    .q-row:last-child { border-bottom: none; }
+    .q-icon {
+      width: 20px; height: 20px; border-radius: 50%; display: flex; align-items: center;
+      justify-content: center; font-size: 10px; font-weight: 700; flex-shrink: 0; margin-top: 1px;
+    }
+    .q-icon.correct { background: rgba(74,222,128,0.12); color: #4ade80; }
+    .q-icon.wrong { background: rgba(248,113,113,0.12); color: #f87171; }
+    .q-body { flex: 1; }
+    .q-question { color: #d4d4d8; line-height: 1.4; }
+    .q-answer { font-size: 11px; color: #52525b; margin-top: 2px; }
+    .q-answer.wrong-answer { color: #f87171; }
+
+    /* Open-ended blocks */
+    .answer-block { margin-bottom: 18px; }
+    .answer-label { font-size: 12px; font-weight: 600; color: #71717a; margin-bottom: 6px; }
+    .answer-text {
+      font-size: 13px; color: #d4d4d8; line-height: 1.65; padding: 12px 14px;
+      background: #111; border: 1px solid rgba(255,255,255,0.05); border-radius: 8px;
+    }
+
+    /* Review detail */
+    .review-note {
+      font-size: 13px; color: #a1a1aa; line-height: 1.6; padding: 12px 14px;
+      background: #111; border: 1px solid rgba(255,255,255,0.05); border-radius: 8px;
+    }
+
+    /* Panel footer */
+    .panel-footer {
+      padding: 16px 24px; border-top: 1px solid rgba(255,255,255,0.08);
+      background: #0a0a0a; flex-shrink: 0;
+    }
+    .btn-onboard {
+      width: 100%; padding: 11px; border-radius: 8px; font-size: 14px; font-weight: 600;
+      border: none; background: var(--red); color: white; cursor: pointer; transition: background 0.15s;
+    }
+    .btn-onboard:hover { background: var(--red-light); }
+
+    .btn-invited {
+      width: 100%; padding: 11px; border-radius: 8px; font-size: 14px; font-weight: 600;
+      border: 1px solid rgba(74,222,128,0.2); background: rgba(74,222,128,0.06); color: #6ee7b7;
+      cursor: default; display: flex; align-items: center; justify-content: center; gap: 8px;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Sidebar -->
+  <nav class="sidebar">
+    <div class="logo">Jumpseat</div>
+    <a href="#">Dashboard</a>
+    <a href="#">Queue</a>
+    <a href="#">Leaderboard</a>
+    <a href="#" class="active">Trainees</a>
+    <a href="#">Appliers</a>
+    <a href="#">Clients</a>
+    <a href="#">Settings</a>
+  </nav>
+
+  <!-- Main content -->
+  <div class="main">
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">Trainees</h1>
+        <p class="page-subtitle">Manage trainees going through the training pipeline.</p>
+      </div>
+      <button class="btn-primary">+ Add New Trainee</button>
+    </div>
+
+    <div class="tabs">
+      <button class="tab" onclick="switchTab('current')">Current Trainees</button>
+      <button class="tab active" id="tab-test" onclick="switchTab('test')">Test Passers</button>
+    </div>
+
+    <!-- Test Passers Table -->
+    <div class="table-wrap" id="test-table">
+      <table>
+        <thead>
+          <tr>
+            <th>Name</th>
+            <th>Overall Score</th>
+            <th>Typing WPM</th>
+            <th>Review Score</th>
+            <th>App Score</th>
+            <th>Date</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody id="table-body"></tbody>
+      </table>
+    </div>
+
+    <!-- Current Trainees (placeholder) -->
+    <div id="current-content" style="display:none;">
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:24px;">
+        <div style="background:#111;border:1px solid rgba(255,255,255,0.06);border-radius:10px;padding:18px;display:flex;align-items:center;gap:14px;">
+          <div style="width:44px;height:44px;border-radius:50%;background:rgba(59,130,246,0.1);display:flex;align-items:center;justify-content:center;color:#60a5fa;font-size:18px;">&#128214;</div>
+          <div><div style="font-size:22px;font-weight:700;">3</div><div style="font-size:12px;color:#52525b;">In Training</div></div>
+        </div>
+        <div style="background:#111;border:1px solid rgba(255,255,255,0.06);border-radius:10px;padding:18px;display:flex;align-items:center;gap:14px;">
+          <div style="width:44px;height:44px;border-radius:50%;background:rgba(250,204,21,0.1);display:flex;align-items:center;justify-content:center;color:#facc15;font-size:18px;">&#9203;</div>
+          <div><div style="font-size:22px;font-weight:700;">2</div><div style="font-size:12px;color:#52525b;">In Trial</div></div>
+        </div>
+        <div style="background:#111;border:1px solid rgba(255,255,255,0.06);border-radius:10px;padding:18px;display:flex;align-items:center;gap:14px;">
+          <div style="width:44px;height:44px;border-radius:50%;background:rgba(74,222,128,0.1);display:flex;align-items:center;justify-content:center;color:#4ade80;font-size:18px;">&#10003;</div>
+          <div><div style="font-size:22px;font-weight:700;">8</div><div style="font-size:12px;color:#52525b;">Confirmed</div></div>
+        </div>
+      </div>
+      <div style="color:#3f3f46;text-align:center;padding:48px;border:1px dashed rgba(255,255,255,0.06);border-radius:12px;background:#111;">
+        <div style="font-size:36px;margin-bottom:12px;opacity:0.4;">&#127891;</div>
+        <div style="font-size:15px;font-weight:600;color:#52525b;">Current Trainees tab</div>
+        <div style="font-size:13px;color:#3f3f46;margin-top:4px;">This content already exists in the app.</div>
+      </div>
+    </div>
+
+    <div class="pagination" id="pagination">
+      <span class="info">Showing 1–6 of 2,487 test passers</span>
+      <div class="btns">
+        <button disabled>&larr; Previous</button>
+        <button>Next &rarr;</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Overlay -->
+  <div class="overlay" id="overlay" onclick="closePanel()"></div>
+
+  <!-- Detail Panel -->
+  <div class="detail-panel" id="panel">
+    <div class="panel-header">
+      <div>
+        <div class="panel-name" id="p-name"></div>
+        <div class="panel-meta">
+          <span id="p-email"></span>
+          <span class="sep">&middot;</span>
+          <span id="p-date"></span>
+          <span class="sep">&middot;</span>
+          <span id="p-time"></span>
+        </div>
+      </div>
+      <button class="panel-close" onclick="closePanel()">&times;</button>
+    </div>
+
+    <div class="panel-body" id="p-body"></div>
+
+    <div class="panel-footer" id="p-footer"></div>
+  </div>
+
+<script>
+// ============================================
+// Mock data matching real test_submissions schema
+// ============================================
+const candidates = [
+  {
+    candidate_name: "Sarah Johnson",
+    candidate_email: "sarah.johnson@gmail.com",
+    overall_score: 92,
+    typing_wpm: 78,
+    typing_accuracy: 97,
+    typing_score: 85,
+    review_score: 88,
+    review_details: {
+      "Resume formatting consistency": { correct: true, answer: "Identified all 3 inconsistencies in spacing and font usage" },
+      "Date range accuracy": { correct: true, answer: "Caught the overlapping employment dates (Jan 2022 – Mar 2022 vs Feb 2022 – Jun 2022)" },
+      "Missing LinkedIn URL": { correct: true, answer: "Flagged that the profile link was placeholder text, not a real URL" },
+      "Salary range mismatch": { correct: false, answer: "Did not notice cover letter stated $80k while job listed $60k–$70k" },
+    },
+    app_correct_count: 9,
+    app_total_scored: 10,
+    app_score: 90,
+    screening_answers: {
+      "What does 'ATS' stand for?": { answer: "Applicant Tracking System", correct: true },
+      "What's the best way to tailor a resume?": { answer: "Match keywords from the job description", correct: true },
+      "When should you follow up after applying?": { answer: "1–2 weeks after submission", correct: true },
+      "What is a 'warm intro'?": { answer: "A referral from someone at the company", correct: true },
+      "What's the ideal cover letter length?": { answer: "3–4 short paragraphs", correct: true },
+      "Which section of a job post matters most?": { answer: "Required qualifications", correct: true },
+      "What does 'EEO' stand for?": { answer: "Equal Employment Opportunity", correct: true },
+      "How should you handle salary questions early on?": { answer: "Defer until an offer is made", correct: true },
+      "What's the purpose of a LinkedIn headline?": { answer: "Summarize your value proposition in one line", correct: true },
+      "Best time to apply for a job posting?": { answer: "Anytime", correct: false, correct_answer: "Within the first 48 hours" },
+      "Why do you want to work as a job applier at Jumpseat?": "I've always been detail-oriented and I genuinely enjoy helping people find opportunities. When I came across Jumpseat, the model made a lot of sense to me — rather than expecting busy professionals to spend hours applying, you let trained specialists handle it. I want to be part of that because I think the work matters and I know I'd be good at it. I've spent the last two years freelancing as a virtual assistant so I'm used to working independently, hitting targets, and keeping quality high even at volume.",
+      "Describe a time you had to work quickly and accurately under pressure.": "Last year I was contracted to help a small recruiting firm process 200+ candidate profiles in three days for a client pitch. The profiles had to be formatted consistently, tagged correctly, and summarized with bullet points. I set up a system where I batch-processed them in groups of 20, quality-checked each batch, then moved on. I finished in two and a half days with zero errors flagged. The firm ended up winning the contract and hired me for three more projects after that.",
+      "What does attention to detail mean to you? Give an example.": "To me it means catching the things that most people skip over. For example, when I was applying to jobs for a client in my VA role, I noticed one posting listed 'Python' as a requirement but the company's tech blog only mentioned JavaScript and TypeScript. I flagged it to my client as a possible copy-paste error rather than wasting an application on a potential mismatch. That kind of awareness saves time and builds trust.",
+    },
+    elapsed_seconds: 1847,
+    created_at: "2026-02-18T14:22:00Z",
+    invited_at: null,
+  },
+  {
+    candidate_name: "Michael Chen",
+    candidate_email: "mchen.work@gmail.com",
+    overall_score: 87,
+    typing_wpm: 65,
+    typing_accuracy: 94,
+    typing_score: 78,
+    review_score: 82,
+    review_details: {
+      "Resume formatting consistency": { correct: true, answer: "Spotted bullet point style switching between rounds and dashes" },
+      "Date range accuracy": { correct: true, answer: "Caught the overlapping dates" },
+      "Missing LinkedIn URL": { correct: false, answer: "Did not flag the placeholder link" },
+      "Salary range mismatch": { correct: true, answer: "Noted the $10k discrepancy between letter and posting" },
+    },
+    app_correct_count: 8,
+    app_total_scored: 10,
+    app_score: 80,
+    screening_answers: {
+      "What does 'ATS' stand for?": { answer: "Applicant Tracking System", correct: true },
+      "What's the best way to tailor a resume?": { answer: "Match keywords from the job description", correct: true },
+      "When should you follow up after applying?": { answer: "1–2 weeks after submission", correct: true },
+      "What is a 'warm intro'?": { answer: "A personal introduction to someone at the company", correct: true },
+      "What's the ideal cover letter length?": { answer: "One page", correct: false, correct_answer: "3–4 short paragraphs" },
+      "Which section of a job post matters most?": { answer: "Required qualifications", correct: true },
+      "What does 'EEO' stand for?": { answer: "Equal Employment Opportunity", correct: true },
+      "How should you handle salary questions early on?": { answer: "Give a range", correct: false, correct_answer: "Defer until an offer is made" },
+      "What's the purpose of a LinkedIn headline?": { answer: "Summarize your value in one line", correct: true },
+      "Best time to apply for a job posting?": { answer: "Within the first 48 hours", correct: true },
+      "Why do you want to work as a job applier at Jumpseat?": "I'm a fast learner who loves systems and processes. The idea of helping professionals land roles by handling their applications really appeals to me because it combines speed and attention to detail, which are two things I'm strong at. I graduated last year with a business degree and spent six months doing admin work at a staffing agency, so I understand the recruiting pipeline well.",
+      "Describe a time you had to work quickly and accurately under pressure.": "During my final semester I had to complete a 40-page market analysis report in 72 hours because my partner dropped the class. I created an outline, broke the research into sections, and worked methodically through each one. I submitted on time and received an A-. The professor even commented on the thoroughness of the competitive analysis section.",
+      "What does attention to detail mean to you? Give an example.": "It means double-checking your work even when you're confident it's right. At the staffing agency I once caught a client's job posting that listed the wrong office location — it said their downtown address but the role was actually at their suburban campus. Small thing, but it would have confused every candidate who applied.",
+    },
+    elapsed_seconds: 2103,
+    created_at: "2026-02-17T09:15:00Z",
+    invited_at: "2026-02-18T10:00:00Z",
+  },
+  {
+    candidate_name: "Emma Rodriguez",
+    candidate_email: "emma.r@outlook.com",
+    overall_score: 84,
+    typing_wpm: 72,
+    typing_accuracy: 96,
+    typing_score: 82,
+    review_score: 79,
+    review_details: {
+      "Resume formatting consistency": { correct: true, answer: "Found the font size change between sections" },
+      "Date range accuracy": { correct: false, answer: "Missed the overlapping employment dates" },
+      "Missing LinkedIn URL": { correct: true, answer: "Correctly flagged the missing link" },
+      "Salary range mismatch": { correct: true, answer: "Identified the discrepancy" },
+    },
+    app_correct_count: 8,
+    app_total_scored: 10,
+    app_score: 80,
+    screening_answers: {
+      "What does 'ATS' stand for?": { answer: "Applicant Tracking System", correct: true },
+      "What's the best way to tailor a resume?": { answer: "Use keywords from the posting", correct: true },
+      "When should you follow up after applying?": { answer: "After a week or two", correct: true },
+      "What is a 'warm intro'?": { answer: "When someone you know introduces you", correct: true },
+      "What's the ideal cover letter length?": { answer: "3–4 paragraphs", correct: true },
+      "Which section of a job post matters most?": { answer: "Job title", correct: false, correct_answer: "Required qualifications" },
+      "What does 'EEO' stand for?": { answer: "Equal Employment Opportunity", correct: true },
+      "How should you handle salary questions early on?": { answer: "Defer until later", correct: true },
+      "What's the purpose of a LinkedIn headline?": { answer: "Your personal brand in one line", correct: true },
+      "Best time to apply for a job posting?": { answer: "First day or two", correct: true },
+      "Why do you want to work as a job applier at Jumpseat?": "I've been job searching myself for three months and realized I'm actually really good at the application process itself — crafting tailored resumes, writing cover letters, finding the right fit. When I found Jumpseat I thought, why not make this my actual job? I want to help other people skip the painful part and go straight to interviews.",
+      "Describe a time you had to work quickly and accurately under pressure.": "I worked as a copy editor for my university newspaper and we had a weekly deadline every Wednesday at 5 PM. One week our lead writer submitted five articles late on Wednesday morning, all needing heavy edits. I triaged by importance, edited the front-page piece first, then worked through the rest. We published on time with zero corrections needed the following week.",
+      "What does attention to detail mean to you? Give an example.": "It's about not assuming things are correct just because they look right at first glance. When I was editing articles, I once caught that a source's job title was listed differently in two paragraphs — 'Director of Marketing' vs 'Marketing Director.' Turns out the writer had pulled from two different LinkedIn profiles for the same person and one was outdated.",
+    },
+    elapsed_seconds: 1562,
+    created_at: "2026-02-17T16:42:00Z",
+    invited_at: null,
+  },
+  {
+    candidate_name: "James Wilson",
+    candidate_email: "jwilson92@yahoo.com",
+    overall_score: 74,
+    typing_wpm: 55,
+    typing_accuracy: 91,
+    typing_score: 68,
+    review_score: 71,
+    review_details: {
+      "Resume formatting consistency": { correct: true, answer: "Identified the bullet point style mismatch" },
+      "Date range accuracy": { correct: false, answer: "Did not catch the overlap" },
+      "Missing LinkedIn URL": { correct: false, answer: "Missed the placeholder text" },
+      "Salary range mismatch": { correct: true, answer: "Noticed the discrepancy in compensation expectations" },
+    },
+    app_correct_count: 7,
+    app_total_scored: 10,
+    app_score: 70,
+    screening_answers: {
+      "What does 'ATS' stand for?": { answer: "Applicant Tracking System", correct: true },
+      "What's the best way to tailor a resume?": { answer: "Match keywords", correct: true },
+      "When should you follow up after applying?": { answer: "After a month", correct: false, correct_answer: "1–2 weeks after submission" },
+      "What is a 'warm intro'?": { answer: "A referral", correct: true },
+      "What's the ideal cover letter length?": { answer: "3–4 paragraphs", correct: true },
+      "Which section of a job post matters most?": { answer: "Company description", correct: false, correct_answer: "Required qualifications" },
+      "What does 'EEO' stand for?": { answer: "Equal Employment Opportunity", correct: true },
+      "How should you handle salary questions early on?": { answer: "Defer", correct: true },
+      "What's the purpose of a LinkedIn headline?": { answer: "Show your current job title", correct: false, correct_answer: "Summarize your value proposition" },
+      "Best time to apply for a job posting?": { answer: "Within the first 48 hours", correct: true },
+      "Why do you want to work as a job applier at Jumpseat?": "I need a remote job that's flexible and this seems like something I could pick up fairly fast. I'm organized and I type pretty well. I think I could help people get more applications out there.",
+      "Describe a time you had to work quickly and accurately under pressure.": "At my last retail job during Black Friday we had a huge rush of online orders to process. I handled about 150 orders in my shift and only had 2 that needed corrections afterward.",
+      "What does attention to detail mean to you? Give an example.": "Making sure everything is right before you submit it. I always double check my work.",
+    },
+    elapsed_seconds: 2890,
+    created_at: "2026-02-16T11:05:00Z",
+    invited_at: null,
+  },
+  {
+    candidate_name: "Aisha Patel",
+    candidate_email: "aisha.p@gmail.com",
+    overall_score: 68,
+    typing_wpm: 60,
+    typing_accuracy: 89,
+    typing_score: 65,
+    review_score: 65,
+    review_details: {
+      "Resume formatting consistency": { correct: false, answer: "Did not identify spacing issues" },
+      "Date range accuracy": { correct: true, answer: "Caught the overlap" },
+      "Missing LinkedIn URL": { correct: false, answer: "Missed it" },
+      "Salary range mismatch": { correct: false, answer: "Did not notice the discrepancy" },
+    },
+    app_correct_count: 6,
+    app_total_scored: 10,
+    app_score: 60,
+    screening_answers: {
+      "What does 'ATS' stand for?": { answer: "Applicant Tracking System", correct: true },
+      "What's the best way to tailor a resume?": { answer: "Use the same keywords", correct: true },
+      "When should you follow up after applying?": { answer: "Immediately", correct: false, correct_answer: "1–2 weeks after submission" },
+      "What is a 'warm intro'?": { answer: "A friendly email", correct: false, correct_answer: "A referral from someone at the company" },
+      "What's the ideal cover letter length?": { answer: "Half a page", correct: false, correct_answer: "3–4 short paragraphs" },
+      "Which section of a job post matters most?": { answer: "Required qualifications", correct: true },
+      "What does 'EEO' stand for?": { answer: "Equal Employment Opportunity", correct: true },
+      "How should you handle salary questions early on?": { answer: "Defer", correct: true },
+      "What's the purpose of a LinkedIn headline?": { answer: "Show your job title", correct: false, correct_answer: "Summarize your value proposition" },
+      "Best time to apply for a job posting?": { answer: "First two days", correct: true },
+      "Why do you want to work as a job applier at Jumpseat?": "I think it's an interesting concept and I'd like to try it out. I've been looking for remote work and this caught my eye on a job board.",
+      "Describe a time you had to work quickly and accurately under pressure.": "I had to finish a group project in college when two of my teammates didn't do their parts. I ended up writing most of the paper myself the night before it was due and we got a B+.",
+      "What does attention to detail mean to you? Give an example.": "Paying attention to the small things. Like proofreading emails before sending them.",
+    },
+    elapsed_seconds: 3200,
+    created_at: "2026-02-15T08:30:00Z",
+    invited_at: null,
+  },
+  {
+    candidate_name: "David Kim",
+    candidate_email: "d.kim.apply@gmail.com",
+    overall_score: 52,
+    typing_wpm: 42,
+    typing_accuracy: 85,
+    typing_score: 48,
+    review_score: 55,
+    review_details: {
+      "Resume formatting consistency": { correct: false, answer: "Didn't notice any issues" },
+      "Date range accuracy": { correct: false, answer: "Missed the overlap" },
+      "Missing LinkedIn URL": { correct: true, answer: "Flagged the missing link" },
+      "Salary range mismatch": { correct: false, answer: "Did not check salary ranges" },
+    },
+    app_correct_count: 5,
+    app_total_scored: 10,
+    app_score: 50,
+    screening_answers: {
+      "What does 'ATS' stand for?": { answer: "Application Tracking Software", correct: false, correct_answer: "Applicant Tracking System" },
+      "What's the best way to tailor a resume?": { answer: "Use keywords from the job", correct: true },
+      "When should you follow up after applying?": { answer: "After a month", correct: false, correct_answer: "1–2 weeks after submission" },
+      "What is a 'warm intro'?": { answer: "A referral", correct: true },
+      "What's the ideal cover letter length?": { answer: "Two pages", correct: false, correct_answer: "3–4 short paragraphs" },
+      "Which section of a job post matters most?": { answer: "Benefits", correct: false, correct_answer: "Required qualifications" },
+      "What does 'EEO' stand for?": { answer: "Equal Employment Opportunity", correct: true },
+      "How should you handle salary questions early on?": { answer: "Tell them your number", correct: false, correct_answer: "Defer until an offer is made" },
+      "What's the purpose of a LinkedIn headline?": { answer: "Your job title", correct: false, correct_answer: "Summarize your value proposition" },
+      "Best time to apply for a job posting?": { answer: "Within 48 hours", correct: true },
+      "Why do you want to work as a job applier at Jumpseat?": "I saw the ad and it seems easy enough. I can type and use the internet so I figured I'd give it a shot.",
+      "Describe a time you had to work quickly and accurately under pressure.": "I work fast at my current job whenever my manager needs something done.",
+      "What does attention to detail mean to you? Give an example.": "Making sure things are correct.",
+    },
+    elapsed_seconds: 4100,
+    created_at: "2026-02-14T20:12:00Z",
+    invited_at: null,
+  },
+];
+
+// ============================================
+// Render table
+// ============================================
+function scoreClass(s) { return s >= 80 ? 'green' : s >= 60 ? 'yellow' : 'red'; }
+
+function formatDate(iso) {
+  return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function formatTime(sec) {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return m > 0 ? `${m}m ${s}s` : `${s}s`;
+}
+
+function renderTable() {
+  const tbody = document.getElementById('table-body');
+  tbody.innerHTML = candidates.map((c, i) => `
+    <tr onclick="openPanel(${i})">
+      <td class="name">${c.candidate_name}</td>
+      <td><span class="score ${scoreClass(c.overall_score)}">${c.overall_score}</span></td>
+      <td style="color:#a1a1aa;">${c.typing_wpm}</td>
+      <td style="color:#a1a1aa;">${c.review_score}</td>
+      <td style="color:#a1a1aa;">${c.app_correct_count}/${c.app_total_scored} correct</td>
+      <td class="subtle">${formatDate(c.created_at)}</td>
+      <td>${c.invited_at
+        ? '<span class="badge-invited">Invited</span>'
+        : '<span class="click-hint">Click to review &rarr;</span>'
+      }</td>
+    </tr>
+  `).join('');
+}
+
+// ============================================
+// Detail panel
+// ============================================
+function openPanel(idx) {
+  const c = candidates[idx];
+
+  document.getElementById('p-name').textContent = c.candidate_name;
+  document.getElementById('p-email').textContent = c.candidate_email;
+  document.getElementById('p-date').textContent = formatDate(c.created_at);
+  document.getElementById('p-time').textContent = formatTime(c.elapsed_seconds) + ' total';
+
+  // Score grid
+  let html = `
+    <div class="score-grid">
+      <div class="score-card">
+        <div class="label">Overall</div>
+        <div class="value score ${scoreClass(c.overall_score)}">${c.overall_score}</div>
+      </div>
+      <div class="score-card">
+        <div class="label">Typing</div>
+        <div class="value">${c.typing_wpm} <span style="font-size:11px;color:#52525b;font-weight:400;">WPM</span></div>
+        <div class="sub">${c.typing_accuracy}% accuracy</div>
+      </div>
+      <div class="score-card">
+        <div class="label">Review</div>
+        <div class="value">${c.review_score}</div>
+      </div>
+      <div class="score-card">
+        <div class="label">App Score</div>
+        <div class="value">${c.app_correct_count}<span style="font-size:13px;color:#52525b;font-weight:400;">/${c.app_total_scored}</span></div>
+      </div>
+    </div>`;
+
+  // Separate MC questions from open-ended
+  const mcQuestions = [];
+  const openEnded = [];
+  Object.entries(c.screening_answers).forEach(([q, a]) => {
+    if (typeof a === 'object' && a !== null && 'correct' in a) {
+      mcQuestions.push({ question: q, ...a });
+    } else {
+      openEnded.push({ question: q, answer: a });
+    }
+  });
+
+  // Screening: Multiple Choice
+  if (mcQuestions.length > 0) {
+    html += `<div class="section"><div class="section-title">Screening Questions</div>`;
+    mcQuestions.forEach(q => {
+      const icon = q.correct
+        ? '<div class="q-icon correct">&#10003;</div>'
+        : '<div class="q-icon wrong">&#10007;</div>';
+      const answerHtml = q.correct
+        ? `<div class="q-answer">${q.answer}</div>`
+        : `<div class="q-answer wrong-answer">Answered: "${q.answer}" &mdash; Correct: ${q.correct_answer || 'N/A'}</div>`;
+      html += `
+        <div class="q-row">
+          ${icon}
+          <div class="q-body">
+            <div class="q-question">${q.question}</div>
+            ${answerHtml}
+          </div>
+        </div>`;
+    });
+    html += `</div>`;
+  }
+
+  // Open-ended written responses
+  if (openEnded.length > 0) {
+    html += `<div class="section"><div class="section-title">Written Responses</div>`;
+    openEnded.forEach(q => {
+      html += `
+        <div class="answer-block">
+          <div class="answer-label">${q.question}</div>
+          <div class="answer-text">${q.answer}</div>
+        </div>`;
+    });
+    html += `</div>`;
+  }
+
+  // Review Details
+  if (c.review_details && Object.keys(c.review_details).length > 0) {
+    html += `<div class="section"><div class="section-title">Review Test Breakdown</div>`;
+    Object.entries(c.review_details).forEach(([key, val]) => {
+      const icon = val.correct
+        ? '<div class="q-icon correct">&#10003;</div>'
+        : '<div class="q-icon wrong">&#10007;</div>';
+      html += `
+        <div class="q-row">
+          ${icon}
+          <div class="q-body">
+            <div class="q-question">${key}</div>
+            <div class="q-answer">${val.answer}</div>
+          </div>
+        </div>`;
+    });
+    html += `</div>`;
+  }
+
+  document.getElementById('p-body').innerHTML = html;
+
+  // Footer
+  document.getElementById('p-footer').innerHTML = c.invited_at
+    ? `<div class="btn-invited"><span style="font-size:16px;">&#10003;</span> Already Invited</div>`
+    : `<button class="btn-onboard" onclick="handleOnboard(${idx})">Onboard ${c.candidate_name}</button>`;
+
+  document.getElementById('overlay').classList.add('open');
+  document.getElementById('panel').classList.add('open');
+}
+
+function closePanel() {
+  document.getElementById('overlay').classList.remove('open');
+  document.getElementById('panel').classList.remove('open');
+}
+
+function handleOnboard(idx) {
+  const c = candidates[idx];
+  alert(`Onboarding ${c.candidate_name} (${c.candidate_email})...\n\nIn the real app this creates a Supabase auth user + trainee record and shows login credentials.`);
+}
+
+// Tab switching
+function switchTab(tab) {
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  if (tab === 'test') {
+    document.getElementById('tab-test').classList.add('active');
+    document.getElementById('test-table').style.display = '';
+    document.getElementById('pagination').style.display = '';
+    document.getElementById('current-content').style.display = 'none';
+  } else {
+    document.querySelectorAll('.tab')[0].classList.add('active');
+    document.getElementById('test-table').style.display = 'none';
+    document.getElementById('pagination').style.display = 'none';
+    document.getElementById('current-content').style.display = '';
+  }
+}
+
+// Init
+renderTable();
+</script>
+</body>
+</html>

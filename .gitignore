@@ -1,0 +1,9 @@
+node_modules
+.DS_Store
+.config/
+attached_assets/
+
+.env
+.env.local
+.env.production
+.env.*
