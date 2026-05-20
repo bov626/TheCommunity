@@ -10,7 +10,7 @@ import {
 } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Loader2, CheckCircle2 } from "lucide-react";
-import logoUrl from "@assets/Jumpseat_(17)_1766203547189.png";
+import logoUrl from "/jumpseat-logo.png";
 import { supabase } from "@/lib/supabase";
 
 export default function ResetPasswordPage() {

@@ -1,7 +1,7 @@
 import { motion } from "framer-motion";
 import { Progress } from "@/components/ui/progress";
 import { useEffect, useState } from "react";
-import logoUrl from "@assets/Loading_Icon_no_background.png";
+import logoUrl from "/loading-icon.png";
 
 export default function LoadingScreen() {
   const [progress, setProgress] = useState(0);
