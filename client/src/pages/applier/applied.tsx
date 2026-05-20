@@ -88,7 +88,7 @@ export default function AppliedPage() {
   const isMember = currentUser?.role === "Member";
   const isApplierLike = isMember;
   const isJunior = currentUser?.isJunior ?? false;
-  const [memberView, setMemberView] = useState<"applying" | "all">("applying");
+  const [memberView, setMemberView] = useState<"add" | "all">("add");
   const queryString = useSearch();
   const [, setLocation] = useLocation();
   const urlParams = useMemo(() => new URLSearchParams(queryString), [queryString]);
@@ -108,6 +108,7 @@ export default function AppliedPage() {
 
   // Add Job Wizard state (manualEntry lives in wizard to avoid re-rendering entire page on each keystroke)
   const [showWizard, setShowWizard] = useState(false);
+  const memberWizardActive = isMember && memberView === "add";
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [filterJD, setFilterJD] = useState("");
   const [isFiltering, setIsFiltering] = useState(false);
@@ -121,11 +122,10 @@ export default function AppliedPage() {
   const [selectedClientId, setSelectedClientId] = useLocalStorage<string | null>("selectedClientID", null);
   const [isLoadingClients, setIsLoadingClients] = useState(true);
 
-  // Community members: always use own id, default to Applying view
+  // Community members: always use own member id (no client picker)
   useEffect(() => {
     if (isMember && currentUser?.id) {
       setSelectedClientId(currentUser.id);
-      setShowWizard(true);
     }
   }, [isMember, currentUser?.id, setSelectedClientId]);
 
@@ -810,41 +810,36 @@ export default function AppliedPage() {
 
         <Tabs
           value={memberView}
-          onValueChange={(v) => {
-            setMemberView(v as "applying" | "all");
-            if (v === "applying") setShowWizard(true);
-          }}
+          onValueChange={(v) => setMemberView(v as "add" | "all")}
           className="space-y-4"
         >
           <TabsList className="bg-[#111] border border-white/10">
-            <TabsTrigger value="applying">Applying</TabsTrigger>
+            <TabsTrigger value="add">Add application</TabsTrigger>
             <TabsTrigger value="all">
-              All Applications ({clientTotal})
+              My applications ({clientTotal})
             </TabsTrigger>
           </TabsList>
 
-          <TabsContent value="applying" className="space-y-4">
-            <Card className="bg-[#111] border-white/10">
-              <CardContent className="p-6 text-center space-y-4">
-                <Briefcase className="w-12 h-12 mx-auto text-primary/60" />
-                <p className="text-muted-foreground text-sm max-w-md mx-auto">
-                  Use the application wizard to filter jobs, answer application
-                  questions, and log each application you submit.
-                </p>
-                <Button
-                  className="bg-red-600 hover:bg-red-700 text-white"
-                  onClick={() => {
-                    setFilterResult(null);
-                    setFilterJD("");
-                    filterStartTime.current = null;
-                    setShowWizard(true);
-                  }}
-                >
-                  <Plus className="w-4 h-4 mr-2" />
-                  {showWizard ? "Continue Application" : "Start Application"}
-                </Button>
-              </CardContent>
-            </Card>
+          <TabsContent value="add" className="space-y-4">
+            <AddJobWizard
+              inline
+              open={memberWizardActive}
+              onOpenChange={() => {}}
+              jobDescription={filterJD}
+              setJobDescription={setFilterJD}
+              onFilterSubmit={handleFilterSubmit}
+              onFilterClear={() => setFilterResult(null)}
+              isFiltering={isFiltering}
+              filterResult={filterResult}
+              selectedClientName={currentUser?.name ?? "You"}
+              selectedClientId={selectedClientId ?? currentUser?.id ?? null}
+              onSubmit={async (data) => {
+                await handleManualSubmit(data);
+                setMemberView("all");
+              }}
+              isSubmitting={isSubmitting}
+              currentUser={currentUser}
+            />
           </TabsContent>
 
           <TabsContent value="all" className="space-y-4">
@@ -874,22 +869,6 @@ export default function AppliedPage() {
             />
           </TabsContent>
         </Tabs>
-
-        <AddJobWizard
-          open={showWizard}
-          onOpenChange={setShowWizard}
-          jobDescription={filterJD}
-          setJobDescription={setFilterJD}
-          onFilterSubmit={handleFilterSubmit}
-          onFilterClear={() => setFilterResult(null)}
-          isFiltering={isFiltering}
-          filterResult={filterResult}
-          selectedClientName={currentUser?.name ?? "You"}
-          selectedClientId={selectedClientId ?? currentUser?.id ?? null}
-          onSubmit={handleManualSubmit}
-          isSubmitting={isSubmitting}
-          currentUser={currentUser}
-        />
       </div>
     );
   }
@@ -1065,6 +1044,7 @@ export default function AppliedPage() {
 function AddJobWizard({
   open,
   onOpenChange,
+  inline = false,
   jobDescription,
   setJobDescription,
   onFilterSubmit,
@@ -1079,6 +1059,7 @@ function AddJobWizard({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  inline?: boolean;
   jobDescription: string;
   setJobDescription: (value: string) => void;
   onFilterSubmit: () => void;
@@ -1122,9 +1103,10 @@ function AddJobWizard({
   const [feedbackComment, setFeedbackComment] = useState("");
   const [showFeedbackComment, setShowFeedbackComment] = useState(false);
 
-  // Reset wizard state when opened/closed
+  // Reset wizard state when opened/closed (dialog mode)
   useEffect(() => {
-    if (open) {
+    if (inline || open) {
+      if (!inline && !open) return;
       setStep(1);
       setManualEntry({ job_title: "", company_name: "", job_url: "" });
       setGptQuestions([""]);
@@ -1134,7 +1116,7 @@ function AddJobWizard({
       setFeedbackComment("");
       setShowFeedbackComment(false);
     }
-  }, [open]);
+  }, [open, inline]);
 
   // Animate progress bar over ~4s when filtering
   const ESTIMATED_MS = 4000;
@@ -1273,20 +1255,10 @@ function AddJobWizard({
     { num: 3, label: "Add Job" },
   ];
 
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            {step === 1 && <Filter className="w-5 h-5 text-[#0077B5]" />}
-            {step === 2 && <Bot className="w-5 h-5 text-[#0077B5]" />}
-            {step === 3 && <Briefcase className="w-5 h-5" />}
-            {step === 1 && "Filter Job"}
-            {step === 2 && "ClientGPT"}
-            {step === 3 && "Add Application"}
-          </DialogTitle>
-        </DialogHeader>
+  if (!inline && !open) return null;
 
+  const wizardInner = (
+    <>
         {/* Step indicator */}
         <div className="flex items-center gap-2 px-1">
           {steps.map((s, i) => (
@@ -1739,6 +1711,41 @@ function AddJobWizard({
             </Button>
           )}
         </DialogFooter>
+    </>
+  );
+
+  if (inline) {
+    return (
+      <Card className="bg-[#111] border-white/10">
+        <CardContent className="p-6 space-y-4">
+          <h2 className="text-lg font-semibold text-white flex items-center gap-2">
+            {step === 1 && <Filter className="w-5 h-5 text-[#0077B5]" />}
+            {step === 2 && <Bot className="w-5 h-5 text-[#0077B5]" />}
+            {step === 3 && <Briefcase className="w-5 h-5" />}
+            {step === 1 && "Filter job"}
+            {step === 2 && "Application Q&A"}
+            {step === 3 && "Log application"}
+          </h2>
+          {wizardInner}
+        </CardContent>
+      </Card>
+    );
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            {step === 1 && <Filter className="w-5 h-5 text-[#0077B5]" />}
+            {step === 2 && <Bot className="w-5 h-5 text-[#0077B5]" />}
+            {step === 3 && <Briefcase className="w-5 h-5" />}
+            {step === 1 && "Filter Job"}
+            {step === 2 && "ClientGPT"}
+            {step === 3 && "Add Application"}
+          </DialogTitle>
+        </DialogHeader>
+        {wizardInner}
       </DialogContent>
     </Dialog>
   );

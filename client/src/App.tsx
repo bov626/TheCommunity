@@ -9,15 +9,17 @@ import Layout from "@/components/layout";
 import LoginPage from "@/pages/login";
 import ResetPasswordPage from "@/pages/reset-password";
 import DashboardPage from "@/pages/dashboard";
-import LeaderboardPage from "@/pages/leaderboard";
 import LoadingScreen from "@/components/loading";
 import { UserProvider, useUser } from "@/lib/userContext";
+import { OnboardingProvider } from "@/lib/onboardingContext";
 import { ApplicationsProvider } from "@/lib/applicationsContext";
-import ClientJobCriteriaPage from "@/pages/client/job-criteria";
-import ClientDocumentsPage from "@/pages/client/documents";
+import MemberJobCriteriaPage from "@/pages/member/job-criteria";
+import MemberDocumentsPage from "@/pages/member/documents";
 import MemberInterviewsPage from "@/pages/member/interviews";
 import ApplicationsPage from "@/pages/member/applications";
-import RoadmapPage from "@/pages/member/roadmap";
+import MemberLeaderboardPage from "@/pages/member/leaderboard-guard";
+import OnboardingQuestionnairePage from "@/pages/member/onboarding-questionnaire";
+import OnboardingSchedulePage from "@/pages/member/onboarding-schedule";
 
 function AuthGuard({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, isLoading, currentUser, logout } = useUser();
@@ -59,15 +61,21 @@ function Router() {
       <Layout>
         <Switch>
           <Route path="/" component={DashboardPage} />
-          <Route path="/job-criteria" component={ClientJobCriteriaPage} />
-          <Route path="/documents" component={ClientDocumentsPage} />
+          <Route
+            path="/onboarding/questionnaire"
+            component={OnboardingQuestionnairePage}
+          />
+          <Route path="/onboarding/schedule" component={OnboardingSchedulePage} />
+          <Route path="/job-criteria" component={MemberJobCriteriaPage} />
+          <Route path="/documents" component={MemberDocumentsPage} />
           <Route path="/interviews" component={MemberInterviewsPage} />
           <Route path="/applications" component={ApplicationsPage} />
-          <Route path="/leaderboard" component={LeaderboardPage} />
-          <Route path="/roadmap" component={RoadmapPage} />
-          {/* Legacy redirects */}
+          <Route path="/leaderboard" component={MemberLeaderboardPage} />
           <Route path="/applied">
             <Redirect to="/applications" />
+          </Route>
+          <Route path="/roadmap">
+            <Redirect to="/" />
           </Route>
           <Route path="/client/job-criteria">
             <Redirect to="/job-criteria" />
@@ -103,9 +111,11 @@ function App() {
       <TooltipProvider>
         <ApplicationsProvider>
           <UserProvider>
-            <Toaster />
-            <SonnerToaster />
-            <Router />
+            <OnboardingProvider>
+              <Toaster />
+              <SonnerToaster />
+              <Router />
+            </OnboardingProvider>
           </UserProvider>
         </ApplicationsProvider>
       </TooltipProvider>

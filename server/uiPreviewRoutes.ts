@@ -2,6 +2,11 @@ import type { Express } from "express";
 
 const MEMBER_ID = "00000000-0000-4000-8000-000000000001";
 
+const onboardingState = {
+  questionnaire_completed: false,
+  call_booked: false,
+};
+
 const mockMember = {
   id: MEMBER_ID,
   email: "preview@jumpseat.com",
@@ -88,6 +93,23 @@ export function registerUiPreviewRoutes(app: Express) {
   });
 
   app.get("/api/me", (_req, res) => res.json(mockMember));
+
+  app.get("/api/members/:id/onboarding", (req, res) => {
+    if (req.params.id !== MEMBER_ID) return res.status(404).json({ error: "Not found" });
+    res.json(onboardingState);
+  });
+
+  app.patch("/api/members/:id/onboarding", (req, res) => {
+    if (req.params.id !== MEMBER_ID) return res.status(404).json({ error: "Not found" });
+    Object.assign(onboardingState, req.body);
+    res.json(onboardingState);
+  });
+
+  app.patch("/api/clients/:id", (req, res) => {
+    if (req.params.id !== MEMBER_ID) return res.status(403).json({ error: "Forbidden" });
+    Object.assign(mockMember, req.body);
+    res.json(mockMember);
+  });
 
   app.get("/api/members/:id", (req, res) => {
     if (req.params.id !== MEMBER_ID) return res.status(404).json({ error: "Not found" });

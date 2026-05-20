@@ -22,6 +22,8 @@ import {
   Clock,
 } from "lucide-react";
 import { useUser } from "@/lib/userContext";
+import { useOnboarding } from "@/lib/onboardingContext";
+import { Redirect } from "wouter";
 import { apiFetch } from "@/lib/api";
 import type { Application } from "@shared/schema";
 import { format } from "date-fns";
@@ -32,7 +34,12 @@ function canViewPrepDoc(app: Application): boolean {
 }
 
 export default function MemberInterviewsPage() {
+  const { hubUnlocked } = useOnboarding();
   const { currentUser } = useUser();
+
+  if (!hubUnlocked) {
+    return <Redirect to="/" />;
+  }
   const queryClient = useQueryClient();
   const [generateFor, setGenerateFor] = useState<Application | null>(null);
   const [jdText, setJdText] = useState("");
