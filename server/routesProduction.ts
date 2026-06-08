@@ -19,10 +19,12 @@ import {
   updateTraineeSchema,
   type Application,
 } from "@shared/schema";
+import { objectStorageService } from "./replit_integrations/object_storage";
+import { createSignedMemberDocumentDownloadUrl } from "./memberDocumentStorage";
 import {
-  registerObjectStorageRoutes,
-  objectStorageService,
-} from "./replit_integrations/object_storage";
+  isLegacyReplitObjectPath,
+  isMemberDocumentStoragePath,
+} from "@shared/memberDocumentStorage";
 import { scrapeJobUrl } from "./apify";
 import { presenceService } from "./presence";
 import { isSupabaseAuthenticated } from "./supabaseAuth";
@@ -47,10 +49,16 @@ import {
   getPayPeriodForDate,
   getDayOfWeekET,
 } from "./leaderboard";
+import { mergeDemoLeaderboardEntries } from "./demoLeaderboardOverlay";
 import {
   generatePrepDocForApplication,
   schedulePrepDocGeneration,
 } from "./prepDoc";
+import {
+  generateClientGptAnswer,
+  generateClientGptAnswers,
+  resolveClientGptProfile,
+} from "./clientGpt";
 import {
   fetchWiseTransfers,
   fetchWiseRecipients,
@@ -996,7 +1004,7 @@ export async function registerProductionRoutes(
         if (!result.ok) {
           const status =
             result.error === "Application not found" ||
-            result.error === "Client not found"
+            result.error === "Member not found"
               ? 404
               : result.error.includes("job description")
                 ? 400
@@ -2157,7 +2165,20 @@ export async function registerProductionRoutes(
           return res.status(404).json({ error: "Document not found" });
         }
 
-        // Use object storage service to stream the file with proper authentication
+        const storedPath = doc.object_path || doc.file_url;
+        if (storedPath && isMemberDocumentStoragePath(storedPath)) {
+          const signedUrl =
+            await createSignedMemberDocumentDownloadUrl(storedPath);
+          return res.redirect(signedUrl);
+        }
+        if (storedPath && isLegacyReplitObjectPath(storedPath)) {
+          return res.status(410).json({
+            error:
+              "Document was stored on legacy infrastructure. Ask the member to re-upload.",
+          });
+        }
+
+        // Legacy Replit object storage (deprecated)
         const objectFile = await objectStorageService.getObjectEntityFile(
           doc.object_path,
         );
@@ -3732,7 +3753,7 @@ export async function registerProductionRoutes(
     }
   });
 
-  // ClientGPT Answer - AI-powered answers for open-ended job application questions
+  // ClientGPT Answer - draft one application question for the signed-in member
   app.post(
     "/api/client-gpt-answer",
     isSupabaseAuthenticated,
@@ -3753,130 +3774,23 @@ export async function registerProductionRoutes(
             .json({ error: "Anthropic API not configured" });
         }
 
-        const client = await storage.getClient(client_id);
-        if (!client) {
-          return res.status(404).json({ error: "Client not found" });
+        const profile = await resolveClientGptProfile(client_id);
+        if (!profile) {
+          return res.status(404).json({ error: "Account not found" });
         }
 
-        const resumeText = (client as any).resume_text || "";
-        const onboardingTranscript =
-          (client as any).onboarding_transcript || "";
-
-        if (!resumeText) {
-          return res.status(400).json({
-            error:
-              "Client has no resume text. Please add resume_text to the client record.",
-          });
-        }
-
-        // Build EEO data block from client fields
-        const eeoFields = [
-          client.gender_identity &&
-            `Gender Identity: ${client.gender_identity}`,
-          client.sexual_orientation &&
-            `Sexual Orientation: ${client.sexual_orientation}`,
-          client.transgender && `Transgender: ${client.transgender}`,
-          client.race_ethnicity && `Race/Ethnicity: ${client.race_ethnicity}`,
-          client.veteran_status && `Veteran Status: ${client.veteran_status}`,
-          client.disability_status &&
-            `Disability Status: ${client.disability_status}`,
-        ].filter(Boolean);
-
-        const eeoBlock =
-          eeoFields.length > 0
-            ? `<eeo_information>\nThe following are this person's EXACT EEO/demographic answers. For ANY question about gender, race, ethnicity, veteran status, disability, sexual orientation, or transgender status, use ONLY these values. Select the matching option or type the exact value. Do NOT guess or infer.\n${eeoFields.join("\n")}\n</eeo_information>`
-            : "";
-
-        const prompt = `You are typing a quick answer into a job application text box for a real person. You ARE this person.
-
-ABSOLUTELY NO DASHES OF ANY KIND. Not em dashes. Not en dashes. Not hyphens used as dashes. No " - " or " -- " to connect thoughts. Use periods. Use commas. That's it. If you use a single dash to connect clauses I have failed.
-
-SENTENCE LENGTH IS EVERYTHING:
-- Keep sentences under 12 words. Seriously. Short sentences sound human.
-- It's ok to have a 15 word sentence occasionally. But most should be 8-12 words.
-- Bad: "I've spent the last decade building enterprise data platforms across multiple industries using tools like Snowflake and Azure."
-- Good: "I've been building data platforms for 10 years. Mostly in Azure. Did a lot of work with Snowflake and Fabric at Geico."
-- See the difference? Short. Punchy. Real.
-
-SHOW PERSONALITY AND FEELING:
-- When asked what you're proud of, don't just list what you did. Say WHY it mattered to you.
-- Bad: "I built a zero-clone architecture using Apache Iceberg at Geico that reduced processing time by 40%."
-- Good: "The Iceberg migration at Geico was a big one for me. Nobody thought it would work. We cut processing time almost in half."
-- NEVER use filler openers like "I'd say", "for me it's", "I would say", "I think". Just state the thing directly. Nobody writes "I'd say LinkedIn" in a text box. They write "LinkedIn."
-- Show opinion occasionally. "I really like this kind of work" is more human than listing accomplishments. But don't force it.
-
-BANNED WORDS AND PATTERNS:
-- NO dashes of any kind connecting clauses (use periods instead)
-- NO "passionate about", "excited to", "thrilled", "eager"
-- NO "leverage", "utilize", "spearhead", "facilitate", "synergy"
-- NO "cross-functional", "stakeholder", "proven track record"
-- NO "I believe", "I am confident", "I would love to", "I'd say", "I would say", "honestly"
-- NO "this role combines", "this position aligns"
-- NO "throughout my career", "in today's fast-paced environment"
-- NO "particularly appeals", "well-suited", "well-positioned"
-- NO parallel sentence structures like "At X I did A, while at Y I did B"
-- NO bullet points or lists
-- Do NOT start with "This role" or "This position" or "I am excited"
-
-EEO/DEMOGRAPHIC QUESTIONS:
-- For questions about gender, race, ethnicity, veteran status, disability, sexual orientation, or transgender status, respond with ONLY the exact value from the <eeo_information> section.
-- Do NOT elaborate, explain, or add context. Just the value.
-- If the question is a dropdown/radio selection, output the exact matching option text.
-
-BREVITY:
-- 1-2 sentences for simple questions. Max.
-- 2-3 sentences for behavioral questions. That's the ceiling.
-- NEVER more than 3 sentences. If you can say it in 1, do that.
-- People filling out applications don't write paragraphs. They write quick answers.
-
-USE THE RESUME BUT DON'T REGURGITATE IT:
-- Pick ONE relevant thing. Not three.
-- Say it like you'd say it out loud. Not like you're reading your resume back.
-
-<resume>
-${resumeText}
-</resume>
-
-${onboardingTranscript ? `<career_context>\n${onboardingTranscript}\n</career_context>` : ""}
-
-${eeoBlock}
-
-<job_description>
-${job_description}
-</job_description>
-
-<question>
-${question}
-</question>
-
-Write the answer now. No preamble, no "Here's my answer:", just the answer text.`;
-
-        const response = await fetch("https://api.anthropic.com/v1/messages", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-api-key": apiKey,
-            "anthropic-version": "2023-06-01",
-          },
-          body: JSON.stringify({
-            model: "claude-sonnet-4-20250514",
-            max_tokens: 500,
-            messages: [{ role: "user", content: prompt }],
-          }),
+        const result = await generateClientGptAnswer({
+          profile,
+          jobDescription: job_description,
+          question,
+          apiKey,
         });
 
-        if (!response.ok) {
-          const errorText = await response.text();
-          console.error("ClientGPT Answer API error:", errorText);
-          return res
-            .status(response.status)
-            .json({ error: "Failed to generate answer" });
+        if (!result.ok) {
+          return res.status(400).json({ error: result.error });
         }
 
-        const data = await response.json();
-        const answer = data.content?.[0]?.text || "";
-
-        res.json({ answer });
+        res.json({ answer: result.answer });
       } catch (error) {
         console.error("ClientGPT Answer error:", error);
         res.status(500).json({ error: "Failed to generate answer" });
@@ -3884,7 +3798,7 @@ Write the answer now. No preamble, no "Here's my answer:", just the answer text.
     },
   );
 
-  // ClientGPT Multi-Answer - answers multiple application questions at once, ensuring variety
+  // ClientGPT Multi-Answer - draft multiple application questions at once
   app.post(
     "/api/client-gpt-answers",
     isSupabaseAuthenticated,
@@ -3911,141 +3825,23 @@ Write the answer now. No preamble, no "Here's my answer:", just the answer text.
             .json({ error: "Anthropic API not configured" });
         }
 
-        const client = await storage.getClient(client_id);
-        if (!client) {
-          return res.status(404).json({ error: "Client not found" });
+        const profile = await resolveClientGptProfile(client_id);
+        if (!profile) {
+          return res.status(404).json({ error: "Account not found" });
         }
 
-        const resumeText = (client as any).resume_text || "";
-        const onboardingTranscript =
-          (client as any).onboarding_transcript || "";
-
-        if (!resumeText) {
-          return res.status(400).json({
-            error: "Client has no resume text.",
-          });
-        }
-
-        // Build EEO data block from client fields
-        const eeoFields = [
-          client.gender_identity &&
-            `Gender Identity: ${client.gender_identity}`,
-          client.sexual_orientation &&
-            `Sexual Orientation: ${client.sexual_orientation}`,
-          client.transgender && `Transgender: ${client.transgender}`,
-          client.race_ethnicity && `Race/Ethnicity: ${client.race_ethnicity}`,
-          client.veteran_status && `Veteran Status: ${client.veteran_status}`,
-          client.disability_status &&
-            `Disability Status: ${client.disability_status}`,
-        ].filter(Boolean);
-
-        const eeoBlock =
-          eeoFields.length > 0
-            ? `<eeo_information>\nThe following are this person's EXACT EEO/demographic answers. For ANY question about gender, race, ethnicity, veteran status, disability, sexual orientation, or transgender status, use ONLY these values. Select the matching option or type the exact value. Do NOT guess or infer.\n${eeoFields.join("\n")}\n</eeo_information>`
-            : "";
-
-        const numberedQuestions = questions
-          .map((q: string, i: number) => `${i + 1}. ${q}`)
-          .join("\n");
-
-        const prompt = `You are typing quick answers into a job application for a real person. You ARE this person. There are ${questions.length} questions on this application. Answer ALL of them.
-
-CRITICAL: These answers will appear on the SAME application. You MUST:
-- Use DIFFERENT examples from the resume for each answer. Never reference the same project or achievement twice.
-- Use DIFFERENT opening words and sentence structures for each answer. If one starts with "I've", the next should start differently.
-- NEVER use filler openers like "I'd say", "for me it's", "I would say", "I think", "honestly". Just state the thing directly.
-- Vary your tone slightly between answers. Some can be more matter-of-fact, some a bit warmer.
-
-ABSOLUTELY NO DASHES OF ANY KIND. Not em dashes. Not en dashes. Not hyphens used as dashes. No " - " or " -- " to connect thoughts. Use periods. Use commas. That's it.
-
-SENTENCE LENGTH:
-- Keep sentences under 12 words. Most should be 8-12 words.
-- Short. Punchy. Like a real person typing fast.
-
-PERSONALITY:
-- Don't just regurgitate resume facts. Show why things mattered.
-- Don't use filler openers. No "I'd say", "for me it's", "I would say", "I think". Just say the thing.
-- It's ok to occasionally use a natural phrase like "the big one was" or "what got me into this was" but only when it genuinely fits. Never force it.
-
-BANNED:
-- NO dashes connecting clauses
-- NO "passionate about", "excited to", "thrilled", "eager", "honestly" (overused)
-- NO "leverage", "utilize", "spearhead", "cross-functional", "stakeholder"
-- NO "I believe", "I am confident", "this role combines", "this position aligns"
-- NO "throughout my career", "proven track record", "well-suited"
-- NO parallel structures, bullet points, or lists
-- Don't start any answer with "This role" or "This position" or "I am excited"
-
-EEO/DEMOGRAPHIC QUESTIONS:
-- For questions about gender, race, ethnicity, veteran status, disability, sexual orientation, or transgender status, respond with ONLY the exact value from the <eeo_information> section.
-- Do NOT elaborate, explain, or add context. Just the value.
-- If the question is a dropdown/radio selection, output the exact matching option text.
-
-BREVITY:
-- 1-2 sentences for simple questions.
-- 2-3 sentences max for behavioral questions.
-- NEVER more than 3 sentences per answer.
-
-<resume>
-${resumeText}
-</resume>
-
-${onboardingTranscript ? `<career_context>\n${onboardingTranscript}\n</career_context>` : ""}
-
-${eeoBlock}
-
-<job_description>
-${job_description}
-</job_description>
-
-<questions>
-${numberedQuestions}
-</questions>
-
-Return your answers as a JSON array of strings, one answer per question in the same order. Example format:
-["Answer to question 1", "Answer to question 2", "Answer to question 3"]
-
-Return ONLY the JSON array. No preamble, no explanation.`;
-
-        const response = await fetch("https://api.anthropic.com/v1/messages", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-api-key": apiKey,
-            "anthropic-version": "2023-06-01",
-          },
-          body: JSON.stringify({
-            model: "claude-sonnet-4-20250514",
-            max_tokens: 300 * questions.length,
-            messages: [{ role: "user", content: prompt }],
-          }),
+        const result = await generateClientGptAnswers({
+          profile,
+          jobDescription: job_description,
+          questions,
+          apiKey,
         });
 
-        if (!response.ok) {
-          const errorText = await response.text();
-          console.error("ClientGPT Multi-Answer API error:", errorText);
-          return res
-            .status(response.status)
-            .json({ error: "Failed to generate answers" });
+        if (!result.ok) {
+          return res.status(400).json({ error: result.error });
         }
 
-        const data = await response.json();
-        const rawText = data.content?.[0]?.text || "[]";
-
-        let answers: string[];
-        try {
-          answers = JSON.parse(rawText);
-        } catch {
-          // Try to extract JSON from the response if it has extra text
-          const match = rawText.match(/\[[\s\S]*\]/);
-          if (match) {
-            answers = JSON.parse(match[0]);
-          } else {
-            return res.status(500).json({ error: "Failed to parse answers" });
-          }
-        }
-
-        res.json({ answers });
+        res.json({ answers: result.answers });
       } catch (error) {
         console.error("ClientGPT Multi-Answer error:", error);
         res.status(500).json({ error: "Failed to generate answers" });
@@ -4429,13 +4225,16 @@ ${job_description}
       const allTimeEnd = new Date();
 
       // Build leaderboards from the fetched data
-      const currentEntries = buildLeaderboardEntries({
-        start: currentBounds.start,
-        end: currentBounds.end,
-        currentUserId: applierId,
-        activeAppliers,
-        allApplications,
-      });
+      const currentEntries = mergeDemoLeaderboardEntries(
+        buildLeaderboardEntries({
+          start: currentBounds.start,
+          end: currentBounds.end,
+          currentUserId: applierId,
+          activeAppliers,
+          allApplications,
+        }),
+        applierId,
+      );
 
       // For scope=week, skip all-time (data only covers recent weeks)
       const lastEntries = buildLeaderboardEntries({
@@ -4521,13 +4320,16 @@ ${job_description}
         );
 
         const currentBounds = getWeekBoundaries("current");
-        const entries = buildLeaderboardEntries({
-          start: currentBounds.start,
-          end: currentBounds.end,
-          currentUserId: applierId,
-          activeAppliers,
-          allApplications,
-        });
+        const entries = mergeDemoLeaderboardEntries(
+          buildLeaderboardEntries({
+            start: currentBounds.start,
+            end: currentBounds.end,
+            currentUserId: applierId,
+            activeAppliers,
+            allApplications,
+          }),
+          applierId,
+        );
 
         const myEntry = entries.find((e) => e.isCurrentUser);
 
@@ -4762,9 +4564,6 @@ ${job_description}
       }
     },
   );
-
-  // Register object storage routes for file uploads
-  registerObjectStorageRoutes(app);
 
   return httpServer;
 }

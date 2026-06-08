@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo } from "react";
+import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { useLocalStorage } from "react-use";
 import { useSearch, useLocation } from "wouter";
 import { formatDistanceToNow, differenceInDays } from "date-fns";
@@ -57,10 +57,13 @@ import {
   ArrowRight,
   Bot,
   FileText,
+  Target,
+  History,
 } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import { Progress } from "@/components/ui/progress";
 import { Button } from "@/components/ui/button";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   fetchApplications,
   apiFetch,
@@ -69,29 +72,115 @@ import {
   filterJobDescription,
   askClientGPTAnswer,
   askClientGPTAnswers,
+  type JobFilterResult,
 } from "@/lib/api";
 import { AppPagination } from "@/components/AppPagination";
-import type { JobFilterResult } from "@/lib/api";
 import { useUser } from "@/lib/userContext";
 import { toast } from "sonner";
 import confetti from "canvas-confetti";
 import type { Application, Client, ClientDocument } from "@shared/schema";
 import { ClientDetailsPanel } from "./client-details-preview";
 import { ClientCard } from "@/components/ClientCard";
-import { motion, AnimatePresence } from "framer-motion";
 import { Metronome } from "ldrs/react";
 import "ldrs/react/Metronome.css";
 import { AnnotatedLoader, ldrsAnimDefaults } from "@/components/AnnotatedLoader";
+import { useTourUI } from "@/lib/tour-ui-context";
+import { useHubTourAppliedPage } from "@/hooks/use-hub-tour-applied";
+import { HUB_TOUR_ACTIONS } from "@/lib/hub-tour-actions";
+import { TOUR_FILTER_DURATION_MS } from "@/lib/hub-tour-mock-jd";
+import { TOUR_HOOLI_JOB_URL } from "@/lib/tour-indeed-jobs";
+import { TOUR_MOCK_JOB_DESCRIPTION } from "@/lib/hub-tour-mock-jd";
+import {
+  JOB_CRITERIA_REQUIRED_MSG,
+  RESUME_REQUIRED_MSG,
+  memberHasJobCriteria,
+  memberHasResumeUploaded,
+} from "@/lib/memberApplyGate";
+import { TourApplicationsWorkspace } from "@/components/tour/TourApplicationsWorkspace";
+import { TourFireworks } from "@/components/tour/TourFireworks";
+import { formatApplicationDuration } from "@/lib/utils";
+import { cn } from "@/lib/utils";
+import { DailyProgressCard } from "@/components/DailyProgressCard";
+import {
+  refreshMemberStats,
+  useMemberStats,
+} from "@/hooks/use-member-stats";
+import { useApplicationTimer } from "@/hooks/use-application-timer";
+import {
+  getSubmitCelebrationKind,
+  runSubmitCelebration,
+} from "@/lib/application-celebrations";
+import {
+  manualEntryFromFilter,
+} from "@/lib/jobDescriptionExtract";
+import { getSessionMemberId } from "@/lib/authSession";
+import {
+  clearApplicationDraft,
+  consumeApplyDraftRestoreSkip,
+  loadApplicationDraft,
+  markApplicationsPageBootstrapped,
+  mergeApplicationDraft,
+  resetApplyWizardDraftForNewFilter,
+  saveApplyWizardAfterFilter,
+  cancelApplicationDraftDebounce,
+  shouldSkipApplyDraftRestore,
+} from "@/lib/application-draft";
+import { ResumeTailorStep } from "@/components/resume-tailor-step";
+import { prefetchResumeTailor } from "@/hooks/use-resume-tailor";
+
+const SILICON_VALLEY_WIKI_URL =
+  "https://en.wikipedia.org/wiki/Silicon_Valley_(TV_series)";
+
+function readStoredApplyDraft() {
+  if (shouldSkipApplyDraftRestore()) return null;
+  const id = getSessionMemberId();
+  if (!id) return null;
+  return loadApplicationDraft(id);
+}
+
+function isHooliApplication(app: { company_name?: string | null }): boolean {
+  return app.company_name?.toLowerCase() === "hooli";
+}
+
+function dedupeHooliApplications(apps: Application[]): Application[] {
+  const hooli = apps.filter(isHooliApplication);
+  if (hooli.length <= 1) return apps;
+
+  const newest = hooli.reduce((best, app) => {
+    const bestTime = new Date(
+      (best as { created_at?: string }).created_at || 0,
+    ).getTime();
+    const appTime = new Date(
+      (app as { created_at?: string }).created_at || 0,
+    ).getTime();
+    return appTime > bestTime ? app : best;
+  });
+
+  return [newest, ...apps.filter((app) => !isHooliApplication(app))];
+}
+
+function normalizeApplicationsList(apps: Application[]): Application[] {
+  return dedupeHooliApplications(apps);
+}
 
 export default function AppliedPage() {
   const { currentUser } = useUser();
-  const isMember = currentUser?.role === "Member";
+  const sessionMemberId = getSessionMemberId();
+  const memberId = currentUser?.id ?? sessionMemberId;
+  const isMember = currentUser?.role === "Member" || Boolean(sessionMemberId);
   const isApplierLike = isMember;
   const isJunior = currentUser?.isJunior ?? false;
-  const [memberView, setMemberView] = useState<"add" | "all">("add");
+  const [memberView, setMemberView] = useState<"add" | "all">(
+    () => readStoredApplyDraft()?.memberView ?? "add",
+  );
+  const tourUI = useTourUI();
   const queryString = useSearch();
   const [, setLocation] = useLocation();
   const urlParams = useMemo(() => new URLSearchParams(queryString), [queryString]);
+
+  /** Applier-only: multi-client picker persisted in localStorage. Members use `memberId`. */
+  const [selectedClientId, setSelectedClientId] = useLocalStorage<string | null>("selectedClientID", null);
+  const clientId = isMember ? memberId : selectedClientId;
 
   const [applications, setApplications] = useState<Application[]>([]);
   const [totalApplications, setTotalApplications] = useState(0);
@@ -110,27 +199,100 @@ export default function AppliedPage() {
   const [showWizard, setShowWizard] = useState(false);
   const memberWizardActive = isMember && memberView === "add";
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [filterJD, setFilterJD] = useState("");
+  const [filterJD, setFilterJD] = useState(
+    () => readStoredApplyDraft()?.filterJD ?? "",
+  );
   const [isFiltering, setIsFiltering] = useState(false);
-  const [filterResult, setFilterResult] = useState<JobFilterResult | null>(
+  const [filterStatusMessage, setFilterStatusMessage] = useState<string | null>(
     null,
   );
-  const filterStartTime = useRef<number | null>(null);
+  const [filterResult, setFilterResult] = useState<JobFilterResult | null>(
+    () => readStoredApplyDraft()?.filterResult ?? null,
+  );
+  const [filterGateError, setFilterGateError] = useState<string | null>(null);
+  const {
+    filterStartTime,
+    jdCopiedRef,
+    resetApplicationTimer,
+    startApplicationTimer,
+  } = useApplicationTimer(clientId, {
+    initialStartedAt: readStoredApplyDraft()?.filterStartedAt ?? null,
+  });
 
-  // Client selection state
+  useEffect(() => {
+    setFilterGateError(null);
+  }, [filterJD]);
+  const [wizardResetKey, setWizardResetKey] = useState(0);
+  const [filterSessionKey, setFilterSessionKey] = useState(0);
+  const [goalJustReached, setGoalJustReached] = useState(false);
+  const [appsDelta, setAppsDelta] = useState<number | null>(null);
   const [assignedClients, setAssignedClients] = useState<Client[]>([]);
-  const [selectedClientId, setSelectedClientId] = useLocalStorage<string | null>("selectedClientID", null);
   const [isLoadingClients, setIsLoadingClients] = useState(true);
 
-  // Community members: always use own member id (no client picker)
+  const queryClient = useQueryClient();
+  const { stats: memberStats } = useMemberStats(
+    isMember ? memberId ?? undefined : undefined,
+  );
+  const draftHydratedRef = useRef(Boolean(readStoredApplyDraft()));
+
   useEffect(() => {
-    if (isMember && currentUser?.id) {
-      setSelectedClientId(currentUser.id);
+    consumeApplyDraftRestoreSkip();
+  }, []);
+
+  const hubTour = useHubTourAppliedPage({
+    setMemberView,
+    setFilterJD,
+    setFilterResult,
+    setIsFiltering,
+    filterJD,
+  });
+
+  const displayClientTotal = hubTour.isTourRunning
+    ? hubTour.tourAppCount
+    : clientTotal;
+
+  useEffect(() => {
+    draftHydratedRef.current = false;
+  }, [clientId]);
+
+  useEffect(() => {
+    if (memberId) markApplicationsPageBootstrapped(memberId);
+  }, [memberId]);
+
+  useEffect(() => {
+    if (!clientId || draftHydratedRef.current || hubTour.isTourRunning) return;
+    draftHydratedRef.current = true;
+    const draft = loadApplicationDraft(clientId);
+    if (!draft) return;
+    setFilterJD((prev) => (prev.trim() ? prev : draft.filterJD));
+    setFilterResult((prev) => prev ?? draft.filterResult);
+    if (draft.filterStartedAt && filterStartTime.current == null) {
+      filterStartTime.current = draft.filterStartedAt;
     }
-  }, [isMember, currentUser?.id, setSelectedClientId]);
+    if (draft.memberView === "add" || draft.memberView === "all") {
+      setMemberView(draft.memberView);
+    }
+  }, [clientId, hubTour.isTourRunning]);
+
+  useEffect(() => {
+    if (!clientId || hubTour.isTourRunning) return;
+    mergeApplicationDraft(clientId, {
+      filterJD,
+      filterResult,
+      filterStartedAt: filterStartTime.current,
+      memberView,
+    });
+  }, [
+    clientId,
+    filterJD,
+    filterResult,
+    memberView,
+    hubTour.isTourRunning,
+  ]);
 
   // Follow-up tab state (fetched separately, bounded by current applier)
   const [followUpJobs, setFollowUpJobs] = useState<Application[]>([]);
+  const [hooliJokeOpen, setHooliJokeOpen] = useState(false);
 
   // Client context bar state
   const [clientDocuments, setClientDocuments] = useState<ClientDocument[]>([]);
@@ -158,10 +320,11 @@ export default function AppliedPage() {
       isFirstRender.current = false;
       return;
     }
+    if (isMember) return;
     setCurrentPage(1);
     setSearch("");
     setCommittedSearch("");
-  }, [selectedClientId]);
+  }, [selectedClientId, isMember]);
 
   // Fetch assigned clients once on mount
   useEffect(() => {
@@ -199,24 +362,39 @@ export default function AppliedPage() {
   // Fetch paginated applications whenever client, page, or search changes
   useEffect(() => {
     if (!currentUser || !isApplierLike) return;
-    if (!selectedClientId) return;
+    if (!clientId) {
+      setIsLoading(false);
+      return;
+    }
+
+    if (hubTour.isTourRunning) {
+      setIsLoading(false);
+      if (hubTour.tourAppCount === 0) {
+        setApplications([]);
+        setTotalApplications(0);
+        if (!committedSearch) setClientTotal(0);
+      }
+      return;
+    }
 
     setIsLoading(true);
     fetchApplications({
-      client_id: selectedClientId,
+      client_id: clientId,
       page: currentPage,
       limit: PAGE_LIMIT,
       search: committedSearch || undefined,
       applier_id: isJunior ? currentUser.id : undefined,
     })
       .then((result) => {
-        setApplications(result?.data ?? []);
-        setTotalApplications(result?.total ?? 0);
-        if (!committedSearch) setClientTotal(result?.total ?? 0);
+        const normalized = normalizeApplicationsList(result?.data ?? []);
+        setApplications(normalized);
+        const total = result?.total ?? normalized.length;
+        setTotalApplications(total);
+        if (!committedSearch) setClientTotal(total);
       })
       .catch(console.error)
       .finally(() => setIsLoading(false));
-  }, [selectedClientId, currentPage, committedSearch, currentUser?.id]);
+  }, [clientId, currentPage, committedSearch, currentUser?.id, isApplierLike, isJunior, hubTour.isTourRunning, hubTour.tourAppCount]);
 
   // Fetch follow-up candidates separately (appliers only)
   useEffect(() => {
@@ -245,9 +423,6 @@ export default function AppliedPage() {
   // Get selected client for display
   const selectedClient =
     assignedClients.find((c) => c.id === selectedClientId) || null;
-  const selectedClientName = selectedClient
-    ? `${selectedClient.first_name} ${selectedClient.last_name}`.trim()
-    : "No client";
 
   // Fetch documents for the selected client
   useEffect(() => {
@@ -303,6 +478,28 @@ export default function AppliedPage() {
 
   // Handle status change (Interview/Rejected)
   const handleStatusChange = async (appId: string, status: string) => {
+    const app = applications.find((a) => a.id === appId);
+    const tourHooliMark =
+      hubTour.isTourRunning && app && isHooliApplication(app);
+
+    if (tourHooliMark && status === "Interview") {
+      setApplications((prev) =>
+        prev.map((a) => (a.id === appId ? { ...a, status } : a)),
+      );
+      triggerInterviewConfetti();
+      toast.success("Interview! Great work!");
+      tourUI?.completeAction(HUB_TOUR_ACTIONS.MARK_HOOLI_INTERVIEW);
+      void apiFetch(`/api/applications/${appId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status }),
+      }).catch((error) => {
+        toast.error("Failed to update status");
+        console.error(error);
+      });
+      return;
+    }
+
     setUpdatingIds((prev) => new Set(prev).add(appId));
 
     try {
@@ -323,7 +520,12 @@ export default function AppliedPage() {
 
       if (status === "Interview") {
         triggerInterviewConfetti();
-        toast.success("🎉 Interview! Great work!");
+        if (tourHooliMark) {
+          toast.success("Interview! Great work!");
+          tourUI?.completeAction(HUB_TOUR_ACTIONS.MARK_HOOLI_INTERVIEW);
+        } else {
+          toast.success("🎉 Interview! Great work!");
+        }
       } else if (status === "Rejected") {
         toast.info("Application marked as rejected");
       }
@@ -365,65 +567,150 @@ export default function AppliedPage() {
     }, 150);
   };
 
-  // Small confetti burst
-  const triggerConfetti = () => {
-    confetti({
-      particleCount: 50,
-      spread: 60,
-      origin: { y: 0.7 },
-      colors: ["#0077B5", "#00A0DC", "#ffffff"], // LinkedIn blue colors
-    });
-  };
+  const beginNewFilterRun = useCallback(() => {
+    setWizardResetKey((k) => k + 1);
+    if (clientId) {
+      cancelApplicationDraftDebounce(clientId);
+      resetApplyWizardDraftForNewFilter(clientId, filterJD.trim());
+    }
+  }, [clientId, filterJD]);
+
+  const handleFilterClear = useCallback(() => {
+    setFilterResult(null);
+    setFilterGateError(null);
+    resetApplicationTimer();
+    setWizardResetKey((k) => k + 1);
+    if (clientId) {
+      cancelApplicationDraftDebounce(clientId);
+      resetApplyWizardDraftForNewFilter(clientId, "");
+    }
+  }, [clientId, resetApplicationTimer]);
 
   const handleFilterSubmit = async () => {
+    setFilterGateError(null);
+
     if (!filterJD.trim()) {
-      toast.error("Please paste a job description");
+      setFilterGateError("Please paste a job description");
       return;
     }
 
-    if (!selectedClientId) {
-      toast.error("No client selected");
+    if (!clientId) {
+      setFilterGateError(isMember ? "Account not ready" : "No client selected");
       return;
     }
 
+    beginNewFilterRun();
     setIsFiltering(true);
     setFilterResult(null);
+    setFilterStatusMessage("Checking your profile...");
 
     try {
-      const result = await filterJobDescription(
-        selectedClientId,
-        filterJD.trim(),
-      );
-      setFilterResult(result);
-      if (result.decision === "CONTINUE") {
-        filterStartTime.current = Date.now();
+      const [client, docs] = await Promise.all([
+        fetchClient(clientId),
+        fetchClientDocuments(clientId),
+      ]);
+      if (!memberHasJobCriteria(client)) {
+        setFilterGateError(JOB_CRITERIA_REQUIRED_MSG);
+        setIsFiltering(false);
+        setFilterStatusMessage(null);
+        return;
+      }
+      if (!memberHasResumeUploaded(docs)) {
+        setFilterGateError(RESUME_REQUIRED_MSG);
+        setIsFiltering(false);
+        setFilterStatusMessage(null);
+        return;
       }
     } catch (error) {
-      toast.error("Failed to filter job description");
+      setFilterGateError("Could not verify job criteria and resume");
+      console.error(error);
+      setIsFiltering(false);
+      setFilterStatusMessage(null);
+      return;
+    }
+
+    setFilterStatusMessage("Analyzing job description...");
+
+    try {
+      const result = await filterJobDescription(filterJD.trim());
+      const manualEntry = manualEntryFromFilter(result, filterJD.trim());
+      setFilterResult(result);
+      setFilterSessionKey((k) => k + 1);
+      if (clientId) {
+        cancelApplicationDraftDebounce(clientId);
+        saveApplyWizardAfterFilter(
+          clientId,
+          filterJD.trim(),
+          result,
+          manualEntry,
+        );
+      }
+      setFilterGateError(null);
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Failed to filter job description";
+      if (
+        message === RESUME_REQUIRED_MSG ||
+        message === JOB_CRITERIA_REQUIRED_MSG
+      ) {
+        setFilterGateError(message);
+      } else {
+        toast.error(message);
+      }
       console.error(error);
     } finally {
       setIsFiltering(false);
+      setFilterStatusMessage(null);
     }
   };
 
-  const handleManualSubmit = async (wizardData: {
-    jobDescription: string;
-    gptQA: { question: string; answer: string }[];
-    manualEntry: { job_title: string; company_name: string; job_url: string };
-  }) => {
+  const handleFilterProceed = useCallback(
+    (opts?: { requireCopy?: boolean }) => {
+      if (opts?.requireCopy && !jdCopiedRef.current) {
+        toast.error("Copy the job description from the job board first");
+        return false;
+      }
+      startApplicationTimer(!hubTour.isTourRunning);
+      return true;
+    },
+    [startApplicationTimer, hubTour.isTourRunning],
+  );
+
+  const resetWizardForAnotherApplication = useCallback(() => {
+    setFilterJD("");
+    setFilterResult(null);
+    setFilterGateError(null);
+    resetApplicationTimer();
+    setWizardResetKey((k) => k + 1);
+    if (clientId) clearApplicationDraft(clientId);
+  }, [resetApplicationTimer, clientId]);
+
+  const handleManualSubmit = async (
+    wizardData: {
+      jobDescription: string;
+      gptQA: { question: string; answer: string }[];
+      manualEntry: { job_title: string; company_name: string; job_url: string };
+    },
+    opts?: { keepAdding?: boolean },
+  ): Promise<boolean> => {
     const { manualEntry } = wizardData;
     if (
       !manualEntry.job_title.trim() ||
       !manualEntry.company_name.trim() ||
       !manualEntry.job_url.trim()
     ) {
-      toast.error("Please fill in all fields");
-      return;
+      return false;
     }
 
-    if (!selectedClientId) {
-      toast.error("No client selected. Please select a client first.");
-      return;
+    if (!clientId) {
+      toast.error(
+        isMember
+          ? "Account not ready"
+          : "No client selected. Please select a client first.",
+      );
+      return false;
     }
 
     setIsSubmitting(true);
@@ -434,7 +721,7 @@ export default function AppliedPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           applier_id: currentUser?.id,
-          client_id: selectedClientId,
+          client_id: clientId,
           job_title: manualEntry.job_title.trim(),
           company_name: manualEntry.company_name.trim(),
           job_url: manualEntry.job_url.trim(),
@@ -448,25 +735,79 @@ export default function AppliedPage() {
       });
 
       if (!response.ok) {
-        throw new Error("Failed to add application");
+        const err = await response.json().catch(() => ({}));
+        throw new Error(
+          (err as { error?: string }).error || "Failed to add application",
+        );
       }
 
-      const newApp = await response.json();
+      const payload = await response.json();
+      const application: Application =
+        payload.data?.applicationData ?? payload;
 
-      // Add to local state
-      setApplications((prev) => [newApp.data.applicationData, ...prev]);
+      setApplications((prev) => {
+        const merged = (() => {
+          const existingIdx = prev.findIndex((a) => a.id === application.id);
+          if (existingIdx >= 0) {
+            const next = [...prev];
+            next[existingIdx] = application;
+            return next;
+          }
+          return [application, ...prev];
+        })();
+        return normalizeApplicationsList(merged);
+      });
+      setClientTotal((c) => {
+        const merged = normalizeApplicationsList([
+          application,
+          ...applications.filter((a) => a.id !== application.id),
+        ]);
+        return merged.length;
+      });
 
-      // Reset form, timer, and close wizard
-      filterStartTime.current = null;
-      setShowWizard(false);
+      if (opts?.keepAdding) {
+        const prevDaily = memberStats.dailyApps;
+        const prevTotal = memberStats.totalApps;
+        resetWizardForAnotherApplication();
+        if (currentUser?.id) {
+          const stats = await refreshMemberStats(queryClient, currentUser.id);
+          window.dispatchEvent(new Event("member-stats-changed"));
+          setAppsDelta(1);
+          window.setTimeout(() => setAppsDelta(null), 1500);
+          const kind = getSubmitCelebrationKind(
+            prevDaily,
+            stats.dailyApps,
+            stats.dailyGoal,
+            prevTotal,
+          );
+          runSubmitCelebration(kind);
+          if (kind === "goal") {
+            setGoalJustReached(true);
+            toast.success("Daily goal reached! Application submitted.");
+          } else if (kind === "milestone") {
+            toast.success(
+              `${stats.dailyApps} applications today — Application submitted.`,
+            );
+          } else if (kind === "first") {
+            toast.success("First application submitted!");
+          } else {
+            toast.success("Application submitted.");
+          }
+        } else {
+          toast.success("Application submitted.");
+        }
+      } else {
+        resetApplicationTimer();
+        setShowWizard(false);
+        if (clientId) clearApplicationDraft(clientId);
+        toast.success("LinkedIn application added! +$0.28");
+      }
 
-      // Trigger confetti
-      triggerConfetti();
-
-      toast.success("LinkedIn application added! +$0.28");
+      return true;
     } catch (error) {
       toast.error("Failed to add application");
       console.error(error);
+      return false;
     } finally {
       setIsSubmitting(false);
     }
@@ -515,7 +856,13 @@ export default function AppliedPage() {
     );
   };
 
-  if (!isLoading && (applications?.length ?? 0) === 0 && currentPage === 1 && !committedSearch) {
+  if (
+    !isMember &&
+    !isLoading &&
+    (applications?.length ?? 0) === 0 &&
+    currentPage === 1 &&
+    !committedSearch
+  ) {
     return (
       <div className="space-y-6">
         <div className="flex items-center justify-between">
@@ -551,7 +898,7 @@ export default function AppliedPage() {
               onClick={() => {
                 setFilterResult(null);
                 setFilterJD("");
-                filterStartTime.current = null;
+                resetApplicationTimer();
                 setShowWizard(true);
               }}
               className="bg-red-600 hover:bg-red-700 text-white"
@@ -579,17 +926,24 @@ export default function AppliedPage() {
         <AddJobWizard
           open={showWizard}
           onOpenChange={setShowWizard}
+          persistClientId={selectedClientId}
           jobDescription={filterJD}
           setJobDescription={setFilterJD}
           onFilterSubmit={handleFilterSubmit}
-          onFilterClear={() => setFilterResult(null)}
+          onFilterClear={handleFilterClear}
           isFiltering={isFiltering}
+          filterStatusMessage={filterStatusMessage}
           filterResult={filterResult}
-          selectedClientName={selectedClientName}
+          filterSessionKey={filterSessionKey}
+          filterGateError={filterGateError}
           selectedClientId={selectedClientId ?? null}
           onSubmit={handleManualSubmit}
           isSubmitting={isSubmitting}
           currentUser={currentUser}
+          onFilterProceed={() => handleFilterProceed()}
+          onApplicationTimerReset={() => {
+            filterStartTime.current = null;
+          }}
         />
       </div>
     );
@@ -598,8 +952,26 @@ export default function AppliedPage() {
   // Job card renderer (shared between tabs)
   const renderJobCard = (app: Application, showFollowUp: boolean) => {
     const isManualLinkedIn = app.source === "linkedin_manual";
-    const jobUrl = app.linkedin_url || app.job_url;
+    const isHooli = isHooliApplication(app);
+    const jobUrl = isHooli
+      ? SILICON_VALLEY_WIKI_URL
+      : app.linkedin_url || app.job_url;
     const isUpdating = updatingIds.has(app.id);
+
+    const tourHooliStatusTour =
+      hubTour.isTourRunning &&
+      isHooli &&
+      (tourUI?.currentStep?.target === "#tour-hooli-status-btn" ||
+        tourUI?.currentStep?.actionRequired ===
+          HUB_TOUR_ACTIONS.MARK_HOOLI_INTERVIEW);
+
+    const tourMarkInterview =
+      tourHooliStatusTour &&
+      tourUI?.currentStep?.actionRequired ===
+        HUB_TOUR_ACTIONS.MARK_HOOLI_INTERVIEW;
+
+    const appliedBadgeClass =
+      "bg-white/5 text-muted-foreground border-white/20";
 
     return (
       <Card
@@ -635,6 +1007,17 @@ export default function AppliedPage() {
                         })
                       : "Recently"}
                   </span>
+                  {app.duration_seconds != null && app.duration_seconds > 0 && (
+                    <>
+                      <span>•</span>
+                      <span
+                        className="tabular-nums"
+                        title="Time to complete this application"
+                      >
+                        {formatApplicationDuration(app.duration_seconds)}
+                      </span>
+                    </>
+                  )}
                   {/* Show applier name if not sent by current user */}
                   {(app as any).applier &&
                     currentUser &&
@@ -655,69 +1038,124 @@ export default function AppliedPage() {
             <div className="flex items-center gap-2 flex-shrink-0">
               {/* Status Badge - only in All Applied view */}
               {!showFollowUp && (
-                <Badge
-                  variant="outline"
-                  className={
-                    app.status?.toLowerCase() === "interview"
-                      ? "bg-blue-500/10 text-blue-500 border-blue-500/20"
-                      : app.status?.toLowerCase() === "rejected"
-                        ? "bg-red-500/10 text-red-500 border-red-500/20"
-                        : app.followed_up
-                          ? "bg-purple-500/10 text-purple-500 border-purple-500/20"
+                isHooli && tourMarkInterview ? (
+                  <Badge variant="outline" className={appliedBadgeClass}>
+                    Applied
+                  </Badge>
+                ) : isHooli && !hubTour.isTourRunning ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="bg-purple-500/10 text-purple-500 border-purple-500/20 hover:bg-purple-500/20 h-auto py-0.5 px-2.5 text-xs font-semibold"
+                    onClick={() => setHooliJokeOpen(true)}
+                  >
+                    Interview
+                  </Button>
+                ) : isHooli ? (
+                  <Badge variant="outline" className={appliedBadgeClass}>
+                    {app.status}
+                  </Badge>
+                ) : (
+                  <Badge
+                    variant="outline"
+                    className={
+                      app.status?.toLowerCase() === "interview"
+                        ? "bg-purple-500/10 text-purple-500 border-purple-500/20"
+                        : app.status?.toLowerCase() === "rejected"
+                          ? "bg-red-500/10 text-red-500 border-red-500/20"
                           : isManualLinkedIn
                             ? "bg-[#0077B5]/10 text-[#0077B5] border-[#0077B5]/20"
-                            : "bg-green-500/10 text-green-500 border-green-500/20"
-                  }
-                >
-                  {app.status?.toLowerCase() === "interview"
-                    ? "Interview"
-                    : app.status?.toLowerCase() === "rejected"
-                      ? "Rejected"
-                      : app.followed_up
-                        ? "Followed Up"
+                            : appliedBadgeClass
+                    }
+                  >
+                    {app.status?.toLowerCase() === "interview"
+                      ? "Interview"
+                      : app.status?.toLowerCase() === "rejected"
+                        ? "Rejected"
                         : app.status}
-                </Badge>
+                  </Badge>
+                )
               )}
 
               {/* Status change dropdown - only in All Applied view */}
-              {!showFollowUp && (
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="gap-1"
-                      disabled={isUpdating}
-                    >
-                      {isUpdating ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                      ) : (
-                        <>
-                          <Sparkles className="w-4 h-4" />
-                          Status
-                          <ChevronDown className="w-3 h-3" />
-                        </>
-                      )}
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuItem
-                      onClick={() => handleStatusChange(app.id, "Interview")}
-                      className="cursor-pointer text-green-500"
-                    >
-                      <CalendarCheck className="w-4 h-4 mr-2" />
-                      Got Interview!
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onClick={() => handleStatusChange(app.id, "Rejected")}
-                      className="cursor-pointer text-red-500"
-                    >
-                      <XCircle className="w-4 h-4 mr-2" />
-                      Rejected
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              )}
+              {!showFollowUp &&
+                (tourHooliStatusTour ? (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        id="tour-hooli-status-btn"
+                        variant="outline"
+                        size="sm"
+                        className="gap-1"
+                      >
+                        <Sparkles className="w-4 h-4" />
+                        Status
+                        <ChevronDown className="w-3 h-3" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem
+                        className="cursor-pointer text-green-500"
+                        onClick={() => {
+                          void handleStatusChange(app.id, "Interview");
+                        }}
+                      >
+                        <CalendarCheck className="w-4 h-4 mr-2" />
+                        Got Interview!
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                ) : isHooli ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="gap-1"
+                    onClick={() => setHooliJokeOpen(true)}
+                  >
+                    <Sparkles className="w-4 h-4" />
+                    Status
+                    <ChevronDown className="w-3 h-3" />
+                  </Button>
+                ) : (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="gap-1"
+                        disabled={isUpdating}
+                      >
+                        {isUpdating ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <>
+                            <Sparkles className="w-4 h-4" />
+                            Status
+                            <ChevronDown className="w-3 h-3" />
+                          </>
+                        )}
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem
+                        onClick={() => handleStatusChange(app.id, "Interview")}
+                        className="cursor-pointer text-green-500"
+                      >
+                        <CalendarCheck className="w-4 h-4 mr-2" />
+                        Got Interview!
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onClick={() => handleStatusChange(app.id, "Rejected")}
+                        className="cursor-pointer text-red-500"
+                      >
+                        <XCircle className="w-4 h-4 mr-2" />
+                        Rejected
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                ))}
 
               {/* View Job button - available in both views */}
               {jobUrl && (
@@ -796,9 +1234,38 @@ export default function AppliedPage() {
     );
   };
 
+  const hooliJokeDialog = (
+    <Dialog open={hooliJokeOpen} onOpenChange={setHooliJokeOpen}>
+      <DialogContent className="sm:max-w-sm">
+        <DialogHeader>
+          <DialogTitle>Status</DialogTitle>
+        </DialogHeader>
+        <p className="text-muted-foreground">This is a joke</p>
+        <DialogFooter>
+          <Button variant="outline" asChild>
+            <a
+              href={SILICON_VALLEY_WIKI_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <ExternalLink className="w-4 h-4 mr-2" />
+              Silicon Valley (TV series)
+            </a>
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+
   if (isMember) {
     return (
-      <div className="space-y-6">
+      <div
+        className={cn(
+          "space-y-6 relative",
+          !hubTour.isTourRunning && "pb-28",
+        )}
+      >
+        <TourFireworks active={hubTour.fireworks} />
         <div>
           <h1 className="text-3xl font-bold tracking-tight text-white">
             Applications
@@ -808,56 +1275,157 @@ export default function AppliedPage() {
           </p>
         </div>
 
+        <div id="tour-applications-main">
         <Tabs
           value={memberView}
-          onValueChange={(v) => setMemberView(v as "add" | "all")}
-          className="space-y-4"
+          onValueChange={(v) => {
+            hubTour.handleMemberTabChange(v as "add" | "all");
+          }}
+          className="space-y-0"
         >
-          <TabsList className="bg-[#111] border border-white/10">
-            <TabsTrigger value="add">Add application</TabsTrigger>
-            <TabsTrigger value="all">
-              My applications ({clientTotal})
-            </TabsTrigger>
-          </TabsList>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <TabsList className="bg-[#111] border border-white/10 w-full sm:w-auto">
+              <TabsTrigger value="add" id="tour-add-application">
+                Add application
+              </TabsTrigger>
+              <TabsTrigger value="all" id="tour-my-applications-tab">
+                My applications ({displayClientTotal})
+              </TabsTrigger>
+            </TabsList>
+            {memberView === "all" && (
+              <div className="shrink-0 w-full sm:w-auto">{renderSearchInput()}</div>
+            )}
+          </div>
 
-          <TabsContent value="add" className="space-y-4">
-            <AddJobWizard
-              inline
-              open={memberWizardActive}
-              onOpenChange={() => {}}
-              jobDescription={filterJD}
-              setJobDescription={setFilterJD}
-              onFilterSubmit={handleFilterSubmit}
-              onFilterClear={() => setFilterResult(null)}
-              isFiltering={isFiltering}
-              filterResult={filterResult}
-              selectedClientName={currentUser?.name ?? "You"}
-              selectedClientId={selectedClientId ?? currentUser?.id ?? null}
-              onSubmit={async (data) => {
-                await handleManualSubmit(data);
-                setMemberView("all");
-              }}
-              isSubmitting={isSubmitting}
-              currentUser={currentUser}
-            />
-          </TabsContent>
-
-          <TabsContent value="all" className="space-y-4">
-            <div className="flex items-center justify-between">
-              <p className="text-sm text-muted-foreground">
-                {committedSearch
-                  ? `${totalApplications} result${totalApplications !== 1 ? "s" : ""}`
-                  : `${clientTotal} application${clientTotal !== 1 ? "s" : ""}`}
-              </p>
-              {renderSearchInput()}
-            </div>
+          {memberView === "add" ? (
+              <div className="space-y-4 pt-4">
+            {hubTour.tourWorkspace ? (
+              <TourApplicationsWorkspace
+                activeView={hubTour.activeView}
+                canSwitchApp={hubTour.canSwitchApp}
+                canSwitchBoard={hubTour.canSwitchBoard}
+                onSwitchView={hubTour.handleSwitchView}
+                selectedJobIndex={hubTour.selectedJobIndex}
+                onSelectJob={hubTour.handleSelectJob}
+                onCopyJD={(text) => {
+                  jdCopiedRef.current = true;
+                  hubTour.handleCopyJD(text);
+                }}
+                indeedAllowedActions={hubTour.indeedAllowedActions}
+                isFiltering={isFiltering}
+                copyStepActive={hubTour.copyStepActive}
+                reduceMotion={hubTour.isTourRunning}
+                wizard={
+                  <AddJobWizard
+                    key={wizardResetKey}
+                    inline
+                    open={memberWizardActive}
+                    onOpenChange={() => {}}
+                    jobDescription={filterJD}
+                    setJobDescription={setFilterJD}
+                    onFilterSubmit={
+                      hubTour.isTourRunning
+                        ? hubTour.runTourFilter
+                        : handleFilterSubmit
+                    }
+                    onFilterClear={handleFilterClear}
+                    isFiltering={isFiltering}
+                    filterStatusMessage={filterStatusMessage}
+                    filterResult={filterResult}
+                    filterSessionKey={filterSessionKey}
+                    filterGateError={filterGateError}
+                    selectedClientId={memberId}
+                    onSubmit={async (data) => {
+                      if (hubTour.isTourRunning) {
+                        const ok = await handleManualSubmit(
+                          {
+                            ...data,
+                            jobDescription:
+                              data.jobDescription?.trim() ||
+                              filterJD.trim() ||
+                              TOUR_MOCK_JOB_DESCRIPTION,
+                          },
+                          { keepAdding: true },
+                        );
+                        if (ok) hubTour.onTourSubmit();
+                        return;
+                      }
+                      await handleManualSubmit(data, { keepAdding: true });
+                    }}
+                    isSubmitting={isSubmitting}
+                    currentUser={currentUser}
+                    tourForceStep={hubTour.tourWizardStep}
+                    tourAutoFill={hubTour.tourWizardStep === 4}
+                    tourWorkspace
+                    filterProgressMs={TOUR_FILTER_DURATION_MS}
+                    tourEmptyClientGpt={false}
+                    onTourWizardNext={() =>
+                      hubTour.complete(HUB_TOUR_ACTIONS.WIZARD_CLIENTGPT)
+                    }
+                    onTourTailorNext={() =>
+                      hubTour.complete(HUB_TOUR_ACTIONS.WIZARD_TAILOR_NEXT)
+                    }
+                    tourRequireWizardNoQuestionsNext={
+                      hubTour.tourRequireWizardNoQuestionsNext
+                    }
+                    onTourNoQuestionsNext={() =>
+                      hubTour.complete(HUB_TOUR_ACTIONS.WIZARD_NO_QUESTIONS_NEXT)
+                    }
+                    onFilterProceed={() => true}
+                    onApplicationTimerReset={() => {
+                      filterStartTime.current = null;
+                    }}
+                  />
+                }
+              />
+            ) : (
+              <AddJobWizard
+                key={wizardResetKey}
+                inline
+                open={memberWizardActive}
+                onOpenChange={() => {}}
+                persistClientId={memberId}
+                jobDescription={filterJD}
+                setJobDescription={setFilterJD}
+                onFilterSubmit={handleFilterSubmit}
+                onFilterClear={handleFilterClear}
+                isFiltering={isFiltering}
+                filterStatusMessage={filterStatusMessage}
+                filterResult={filterResult}
+                filterSessionKey={filterSessionKey}
+                filterGateError={filterGateError}
+                selectedClientId={memberId}
+                onSubmit={async (data) => {
+                  await handleManualSubmit(data, { keepAdding: true });
+                }}
+                isSubmitting={isSubmitting}
+                currentUser={currentUser}
+                onFilterProceed={() => handleFilterProceed()}
+                onApplicationTimerReset={() => {
+                  filterStartTime.current = null;
+                }}
+              />
+            )}
+              </div>
+            ) : (
+              <div
+                id="tour-applied-list"
+                className="space-y-4 pt-4"
+              >
             {isLoading
               ? renderLoader()
               : applications.length === 0
                 ? (
                   <Card className="border-dashed">
                     <CardContent className="p-12 text-center text-muted-foreground">
-                      No applications yet. Switch to Applying to add your first.
+                      {committedSearch ? (
+                        <>
+                          <Search className="w-12 h-12 mx-auto mb-4 opacity-30" />
+                          <p>No results match your search.</p>
+                        </>
+                      ) : (
+                        <p>No applications yet. Add your first above.</p>
+                      )}
                     </CardContent>
                   </Card>
                 )
@@ -867,8 +1435,22 @@ export default function AppliedPage() {
               totalPages={Math.ceil(totalApplications / PAGE_LIMIT)}
               onPageChange={setCurrentPage}
             />
-          </TabsContent>
+              </div>
+            )}
         </Tabs>
+        </div>
+
+        {!hubTour.isTourRunning && (
+          <DailyProgressCard
+            variant="compact"
+            fixed
+            stats={memberStats}
+            appsDelta={appsDelta}
+            showGoalReached={goalJustReached}
+          />
+        )}
+
+        {hooliJokeDialog}
       </div>
     );
   }
@@ -917,10 +1499,11 @@ export default function AppliedPage() {
             </div>
           )}
           <Button
+            id="tour-add-application"
             onClick={() => {
               setFilterResult(null);
               setFilterJD("");
-              filterStartTime.current = null;
+              resetApplicationTimer();
               setShowWizard(true);
             }}
             className="bg-red-600 hover:bg-red-700 text-white"
@@ -974,7 +1557,7 @@ export default function AppliedPage() {
             {renderSearchInput()}
           </div>
 
-          <TabsContent value="all" className="space-y-4">
+          <TabsContent id="tour-applied-list" value="all" className="space-y-4">
             {isLoading ? renderLoader() : applications.length === 0 ? (
               <Card className="border-dashed">
                 <CardContent className="p-12 text-center">
@@ -1024,49 +1607,74 @@ export default function AppliedPage() {
       <AddJobWizard
         open={showWizard}
         onOpenChange={setShowWizard}
+        persistClientId={selectedClientId}
         jobDescription={filterJD}
         setJobDescription={setFilterJD}
         onFilterSubmit={handleFilterSubmit}
-        onFilterClear={() => setFilterResult(null)}
+        onFilterClear={handleFilterClear}
         isFiltering={isFiltering}
+        filterStatusMessage={filterStatusMessage}
         filterResult={filterResult}
-        selectedClientName={selectedClientName}
+        filterSessionKey={filterSessionKey}
+        filterGateError={filterGateError}
         selectedClientId={selectedClientId ?? null}
         onSubmit={handleManualSubmit}
         isSubmitting={isSubmitting}
         currentUser={currentUser}
+        onFilterProceed={() => handleFilterProceed()}
+        onApplicationTimerReset={() => {
+          filterStartTime.current = null;
+        }}
       />
+      {hooliJokeDialog}
     </div>
   );
 }
 
-// Add Job Wizard - 3-step flow: Filter > ClientGPT > Add Job
+// Add Job Wizard - 4-step flow: Filter > Tailor > ClientGPT > Add Job
 function AddJobWizard({
   open,
   onOpenChange,
   inline = false,
+  persistClientId = null,
   jobDescription,
   setJobDescription,
   onFilterSubmit,
   onFilterClear,
   isFiltering,
+  filterStatusMessage = null,
   filterResult,
-  selectedClientName,
+  filterGateError = null,
   selectedClientId,
   onSubmit,
   isSubmitting,
   currentUser,
+  tourForceStep,
+  tourAutoFill,
+  tourEmptyClientGpt = false,
+  onTourWizardNext,
+  onTourTailorNext,
+  onTourNoQuestionsNext,
+  tourRequireWizardNoQuestionsNext = false,
+  onFilterProceed,
+  onApplicationTimerReset,
+  tourWorkspace = false,
+  filterProgressMs,
+  filterSessionKey = 0,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   inline?: boolean;
+  /** When set, wizard step / Q&A / manual fields persist across navigation. */
+  persistClientId?: string | null;
   jobDescription: string;
   setJobDescription: (value: string) => void;
   onFilterSubmit: () => void;
   onFilterClear: () => void;
   isFiltering: boolean;
+  filterStatusMessage?: string | null;
   filterResult: JobFilterResult | null;
-  selectedClientName: string;
+  filterGateError?: string | null;
   selectedClientId: string | null;
   onSubmit: (wizardData: {
     jobDescription: string;
@@ -1075,24 +1683,73 @@ function AddJobWizard({
   }) => void;
   isSubmitting: boolean;
   currentUser: any;
+  tourForceStep?: 1 | 2 | 3 | 4;
+  tourAutoFill?: boolean;
+  tourEmptyClientGpt?: boolean;
+  onTourWizardNext?: () => void;
+  onTourTailorNext?: () => void;
+  onTourNoQuestionsNext?: () => void;
+  tourRequireWizardNoQuestionsNext?: boolean;
+  onFilterProceed?: () => boolean;
+  onApplicationTimerReset?: () => void;
+  tourWorkspace?: boolean;
+  /** Progress bar duration — should match how long filtering actually runs */
+  filterProgressMs?: number;
+  /** Increments after each successful filter — refreshes Add Job fields */
+  filterSessionKey?: number;
 }) {
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const initialWizardDraft = useMemo(
+    () =>
+      persistClientId && !tourWorkspace
+        ? loadApplicationDraft(persistClientId)
+        : null,
+    [persistClientId, tourWorkspace],
+  );
+
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(
+    () => initialWizardDraft?.step ?? 1,
+  );
   const isApply = filterResult?.decision === "CONTINUE";
+  const isDuplicate = filterResult?.skip_category === "duplicate";
+  const queryClient = useQueryClient();
+
+  useEffect(() => {
+    if (!isApply || tourWorkspace) return;
+    const jd = jobDescription.trim();
+    if (!jd) return;
+    void prefetchResumeTailor(queryClient, jd);
+  }, [isApply, jobDescription, filterResult, queryClient, tourWorkspace]);
+
+  type ManualEntryErrors = {
+    job_title?: string;
+    company_name?: string;
+    job_url?: string;
+  };
 
   // Manual entry fields - kept in wizard to avoid re-rendering parent on every keystroke
-  const [manualEntry, setManualEntry] = useState({
-    job_title: "",
-    company_name: "",
-    job_url: "",
-  });
+  const [manualEntry, setManualEntry] = useState(() => ({
+    ...(initialWizardDraft?.manualEntry ?? {
+      job_title: "",
+      company_name: "",
+      job_url: "",
+    }),
+  }));
+  const [entryErrors, setEntryErrors] = useState<ManualEntryErrors>({});
 
   // Filter progress animation
   const [progress, setProgress] = useState(0);
   const intervalRef = useRef<NodeJS.Timeout | null>(null);
 
   // ClientGPT state - multi-question
-  const [gptQuestions, setGptQuestions] = useState<string[]>([""]);
-  const [gptAnswers, setGptAnswers] = useState<string[]>([]);
+  const [gptQuestions, setGptQuestions] = useState<string[]>(
+    () =>
+      initialWizardDraft?.gptQuestions?.length
+        ? initialWizardDraft.gptQuestions
+        : [""],
+  );
+  const [gptAnswers, setGptAnswers] = useState<string[]>(
+    () => initialWizardDraft?.gptAnswers ?? [],
+  );
   const [gptLoading, setGptLoading] = useState(false);
   const [gptError, setGptError] = useState("");
 
@@ -1102,36 +1759,107 @@ function AddJobWizard({
   );
   const [feedbackComment, setFeedbackComment] = useState("");
   const [showFeedbackComment, setShowFeedbackComment] = useState(false);
+  const wizardDraftLoadedRef = useRef(Boolean(initialWizardDraft));
+  const appliedFilterSessionKeyRef = useRef(0);
 
-  // Reset wizard state when opened/closed (dialog mode)
   useEffect(() => {
-    if (inline || open) {
-      if (!inline && !open) return;
-      setStep(1);
-      setManualEntry({ job_title: "", company_name: "", job_url: "" });
-      setGptQuestions([""]);
-      setGptAnswers([]);
-      setGptError("");
-      setFeedbackRating(null);
-      setFeedbackComment("");
-      setShowFeedbackComment(false);
-    }
+    wizardDraftLoadedRef.current = false;
+  }, [persistClientId]);
+
+  // Dialog mode only: reset when closed (inline workspace keeps state + session draft).
+  useEffect(() => {
+    if (inline) return;
+    if (open) return;
+    setStep(1);
+    setManualEntry({ job_title: "", company_name: "", job_url: "" });
+    setGptQuestions([""]);
+    setGptAnswers([]);
+    setGptError("");
+    setFeedbackRating(null);
+    setFeedbackComment("");
+    setShowFeedbackComment(false);
+    setEntryErrors({});
   }, [open, inline]);
 
-  // Animate progress bar over ~4s when filtering
-  const ESTIMATED_MS = 4000;
+  useEffect(() => {
+    if (!persistClientId || tourWorkspace || wizardDraftLoadedRef.current) {
+      return;
+    }
+    wizardDraftLoadedRef.current = true;
+    const draft = loadApplicationDraft(persistClientId);
+    if (!draft) return;
+    if (draft.step >= 1 && draft.step <= 4) {
+      setStep(draft.step);
+    }
+    if (filterSessionKey > 0 && filterResult) {
+      setManualEntry(manualEntryFromFilter(filterResult, jobDescription));
+    } else {
+      setManualEntry(draft.manualEntry);
+    }
+    setGptQuestions(
+      draft.gptQuestions.length > 0 ? draft.gptQuestions : [""],
+    );
+    setGptAnswers(draft.gptAnswers);
+  }, [persistClientId, tourWorkspace, filterSessionKey, filterResult, jobDescription]);
+
+  useEffect(() => {
+    if (filterSessionKey === 0) return;
+    if (filterSessionKey === appliedFilterSessionKeyRef.current) return;
+    if (!filterResult || tourWorkspace) return;
+
+    appliedFilterSessionKeyRef.current = filterSessionKey;
+    setManualEntry(manualEntryFromFilter(filterResult, jobDescription));
+    setGptQuestions([""]);
+    setGptAnswers([]);
+    setGptError("");
+    setEntryErrors({});
+    setStep(1);
+  }, [filterSessionKey, filterResult, jobDescription, tourWorkspace]);
+
+  useEffect(() => {
+    if (!persistClientId || tourWorkspace) return;
+    mergeApplicationDraft(persistClientId, {
+      step,
+      manualEntry,
+      gptQuestions,
+      gptAnswers,
+      filterJD: jobDescription,
+      filterResult,
+    });
+  }, [
+    persistClientId,
+    tourWorkspace,
+    step,
+    manualEntry,
+    gptQuestions,
+    gptAnswers,
+    jobDescription,
+    filterResult,
+  ]);
+
+  useEffect(() => {
+    if (tourForceStep) setStep(tourForceStep);
+  }, [tourForceStep]);
+
+  useEffect(() => {
+    if (!tourAutoFill || !filterResult) return;
+    setManualEntry({
+      ...manualEntryFromFilter(filterResult, jobDescription),
+      job_title: filterResult.job_title || "Head Dreamer",
+      company_name: filterResult.company || "Hooli",
+      job_url: TOUR_HOOLI_JOB_URL,
+    });
+  }, [tourAutoFill, filterResult, jobDescription]);
+
+  const estimatedFilterMs = filterProgressMs ?? 4000;
   useEffect(() => {
     if (isFiltering) {
-      setProgress(0);
+      setProgress(15);
       const startTime = Date.now();
       intervalRef.current = setInterval(() => {
         const elapsed = Date.now() - startTime;
-        const raw = elapsed / ESTIMATED_MS;
-        const eased = Math.min(
-          raw < 1 ? raw * 90 : 90 + (1 - Math.exp(-(raw - 1) * 2)) * 8,
-          98,
-        );
-        setProgress(eased);
+        const pct = Math.min(15 + (elapsed / estimatedFilterMs) * 83, 98);
+        setProgress(pct);
       }, 50);
     } else {
       if (intervalRef.current) clearInterval(intervalRef.current);
@@ -1146,21 +1874,61 @@ function AddJobWizard({
     return () => {
       if (intervalRef.current) clearInterval(intervalRef.current);
     };
-  }, [isFiltering, filterResult]);
+  }, [isFiltering, filterResult, estimatedFilterMs]);
 
-  const handleGoToClientGPT = () => {
+  const handleGoToTailor = () => {
+    if (onFilterProceed?.() === false) return;
     if (filterResult) {
-      setManualEntry((prev) => ({
-        ...prev,
-        job_title: filterResult.job_title || "",
-        company_name: filterResult.company || "",
-      }));
+      setManualEntry(manualEntryFromFilter(filterResult, jobDescription));
     }
     setStep(2);
   };
 
-  const handleGoToAddJob = () => {
+  const handleGoToClientGPT = () => {
+    if (filterResult) {
+      setManualEntry(manualEntryFromFilter(filterResult, jobDescription));
+    }
     setStep(3);
+  };
+
+  const handleGoToAddJob = () => {
+    if (filterResult) {
+      setManualEntry(manualEntryFromFilter(filterResult, jobDescription));
+    }
+    setStep(4);
+  };
+
+  const validateManualEntry = (): boolean => {
+    const errors: ManualEntryErrors = {};
+    if (!manualEntry.job_title.trim()) {
+      errors.job_title = "Job title is required";
+    }
+    if (!manualEntry.company_name.trim()) {
+      errors.company_name = "Company name is required";
+    }
+    const url = manualEntry.job_url.trim();
+    if (!url) {
+      errors.job_url = "Job URL is required";
+    } else if (!/^https?:\/\/.+/i.test(url)) {
+      errors.job_url = "Enter a valid URL starting with http:// or https://";
+    }
+    setEntryErrors(errors);
+    return Object.keys(errors).length === 0;
+  };
+
+  const handleSubmitApplication = () => {
+    if (!validateManualEntry()) return;
+    onSubmit({
+      jobDescription,
+      gptQA: gptQuestions
+        .filter((q) => q.trim())
+        .map((q, i) => ({
+          question: q.trim(),
+          answer: gptAnswers[i] || "",
+        }))
+        .filter((qa) => qa.answer),
+      manualEntry,
+    });
   };
 
   const handleAskGPT = async () => {
@@ -1251,8 +2019,9 @@ function AddJobWizard({
   // Step indicators
   const steps = [
     { num: 1, label: "Filter" },
-    { num: 2, label: "ClientGPT" },
-    { num: 3, label: "Add Job" },
+    { num: 2, label: "Tailor" },
+    { num: 3, label: "ClientGPT" },
+    { num: 4, label: "Add Job" },
   ];
 
   if (!inline && !open) return null;
@@ -1293,26 +2062,52 @@ function AddJobWizard({
         </div>
 
         <div className="space-y-4 py-2">
-          {/* Client badge */}
-          <div className="flex items-center gap-2 px-3 py-2 rounded-md bg-white/5 border border-white/10 w-fit">
-            <User className="w-4 h-4 text-muted-foreground" />
-            <span className="text-sm text-muted-foreground">Client:</span>
-            <span className="text-sm font-medium">{selectedClientName}</span>
-          </div>
-
           {/* ===== STEP 1: Filter ===== */}
           {step === 1 && (
             <>
-              <div className="space-y-2">
-                <Label htmlFor="filter_jd">Paste Job Description</Label>
+              {tourWorkspace && (
+                <div className="flex items-center gap-2 px-3 py-2 bg-white/5 rounded-lg border border-white/10">
+                  <User className="w-3.5 h-3.5 text-gray-400" />
+                  <span className="text-xs text-gray-400">Client:</span>
+                  <span className="text-xs font-medium text-white">
+                    {currentUser?.firstName} {currentUser?.lastName}
+                  </span>
+                </div>
+              )}
+              <div
+                id={tourWorkspace ? "tour-filter-jd-section" : undefined}
+                className="space-y-2"
+              >
+                {!tourWorkspace && (
+                  <Label htmlFor="filter_jd">Paste Job Description</Label>
+                )}
                 <Textarea
-                  id="filter_jd"
-                  placeholder="Paste the full job description here..."
+                  id="tour-filter-jd"
+                  placeholder={
+                    tourWorkspace
+                      ? "Paste a job description here..."
+                      : "Paste the full job description here..."
+                  }
                   value={jobDescription}
                   onChange={(e) => setJobDescription(e.target.value)}
-                  className="min-h-[200px] bg-[#111] border-white/10"
+                  className={cn(
+                    "min-h-[200px] bg-[#111] border-white/10",
+                    tourWorkspace && "min-h-[160px] focus-visible:ring-red-500",
+                  )}
                   disabled={isFiltering}
                 />
+                {tourWorkspace && !filterResult && !isFiltering && (
+                  <Button
+                    id="tour-filter-btn"
+                    type="button"
+                    onClick={onFilterSubmit}
+                    disabled={!jobDescription.trim()}
+                    className="w-full gap-2 bg-red-600 hover:bg-red-700 text-white"
+                  >
+                    <Filter className="w-4 h-4" />
+                    Filter
+                  </Button>
+                )}
               </div>
 
               {isFiltering && (
@@ -1323,31 +2118,46 @@ function AddJobWizard({
                     indicatorClassName="bg-red-500"
                   />
                   <p className="text-xs text-muted-foreground text-center">
-                    Analyzing job description...
+                    {filterStatusMessage ?? "Analyzing job description..."}
                   </p>
                 </div>
               )}
 
               {filterResult && (
                 <div
-                  className={`rounded-lg border p-4 ${
+                  id="tour-filter-result"
+                  className={cn(
+                    "rounded-lg border p-4",
                     isApply
                       ? "bg-green-500/10 border-green-500/30"
-                      : "bg-red-500/10 border-red-500/30"
-                  }`}
+                      : isDuplicate
+                        ? "bg-amber-500/10 border-amber-500/30"
+                        : "bg-red-500/10 border-red-500/30",
+                  )}
                 >
                   <div className="flex items-center gap-2">
                     {isApply ? (
                       <CheckCircle2 className="w-5 h-5 text-green-500" />
+                    ) : isDuplicate ? (
+                      <History className="w-5 h-5 text-amber-500" />
                     ) : (
                       <XOctagon className="w-5 h-5 text-red-500" />
                     )}
                     <span
-                      className={`font-semibold ${
-                        isApply ? "text-green-500" : "text-red-500"
-                      }`}
+                      className={cn(
+                        "font-semibold",
+                        isApply
+                          ? "text-green-500"
+                          : isDuplicate
+                            ? "text-amber-500"
+                            : "text-red-500",
+                      )}
                     >
-                      {isApply ? "Apply" : "Skip"}
+                      {isApply
+                        ? "Apply"
+                        : isDuplicate
+                          ? "Already applied"
+                          : "Skip"}
                     </span>
                   </div>
                   {(filterResult.job_title || filterResult.company) && (
@@ -1377,9 +2187,25 @@ function AddJobWizard({
             </>
           )}
 
-          {/* ===== STEP 2: ClientGPT ===== */}
+          {/* ===== STEP 2: Tailor ===== */}
           {step === 2 && (
-            <>
+            <div id="tour-tailor-panel">
+              <ResumeTailorStep
+                jobDescription={jobDescription}
+                tourPreview={tourWorkspace}
+              />
+            </div>
+          )}
+
+          {/* ===== STEP 3: ClientGPT ===== */}
+          {step === 3 && (
+            <div id="tour-clientgpt-panel">
+              {tourEmptyClientGpt ? (
+                <p className="py-10 text-center text-sm text-muted-foreground">
+                  This job didn&apos;t have any application questions.
+                </p>
+              ) : (
+              <>
               {/* Job context */}
               {filterResult && (
                 <div className="flex items-center gap-2 text-sm">
@@ -1545,25 +2371,40 @@ function AddJobWizard({
                   )}
                 </div>
               )}
-            </>
+              </>
+              )}
+            </div>
           )}
 
-          {/* ===== STEP 3: Add Job ===== */}
-          {step === 3 && (
-            <>
+          {/* ===== STEP 4: Add Job ===== */}
+          {step === 4 && (
+            <div id="tour-add-job-fields" className="space-y-4">
               <div className="space-y-2">
                 <Label htmlFor="job_title">Job Title</Label>
                 <Input
                   id="job_title"
                   placeholder="e.g. Senior Data Engineer"
                   value={manualEntry.job_title}
-                  onChange={(e) =>
+                  className={cn(
+                    entryErrors.job_title &&
+                      "border-red-500 focus-visible:ring-red-500/30",
+                  )}
+                  onChange={(e) => {
                     setManualEntry((prev) => ({
                       ...prev,
                       job_title: e.target.value,
-                    }))
-                  }
+                    }));
+                    if (entryErrors.job_title) {
+                      setEntryErrors((prev) => ({
+                        ...prev,
+                        job_title: undefined,
+                      }));
+                    }
+                  }}
                 />
+                {entryErrors.job_title && (
+                  <p className="text-xs text-red-500">{entryErrors.job_title}</p>
+                )}
               </div>
               <div className="space-y-2">
                 <Label htmlFor="company_name">Company Name</Label>
@@ -1571,13 +2412,28 @@ function AddJobWizard({
                   id="company_name"
                   placeholder="e.g. Google"
                   value={manualEntry.company_name}
-                  onChange={(e) =>
+                  className={cn(
+                    entryErrors.company_name &&
+                      "border-red-500 focus-visible:ring-red-500/30",
+                  )}
+                  onChange={(e) => {
                     setManualEntry((prev) => ({
                       ...prev,
                       company_name: e.target.value,
-                    }))
-                  }
+                    }));
+                    if (entryErrors.company_name) {
+                      setEntryErrors((prev) => ({
+                        ...prev,
+                        company_name: undefined,
+                      }));
+                    }
+                  }}
                 />
+                {entryErrors.company_name && (
+                  <p className="text-xs text-red-500">
+                    {entryErrors.company_name}
+                  </p>
+                )}
               </div>
               <div className="space-y-2">
                 <Label htmlFor="job_url">Job URL</Label>
@@ -1585,91 +2441,157 @@ function AddJobWizard({
                   id="job_url"
                   placeholder="e.g. https://linkedin.com/jobs/view/..."
                   value={manualEntry.job_url}
-                  onChange={(e) =>
+                  className={cn(
+                    entryErrors.job_url &&
+                      "border-red-500 focus-visible:ring-red-500/30",
+                  )}
+                  onChange={(e) => {
                     setManualEntry((prev) => ({
                       ...prev,
                       job_url: e.target.value,
-                    }))
-                  }
+                    }));
+                    if (entryErrors.job_url) {
+                      setEntryErrors((prev) => ({
+                        ...prev,
+                        job_url: undefined,
+                      }));
+                    }
+                  }}
                 />
+                {entryErrors.job_url && (
+                  <p className="text-xs text-red-500">{entryErrors.job_url}</p>
+                )}
               </div>
-            </>
+            </div>
           )}
         </div>
 
         {/* Footer with navigation */}
         <DialogFooter className="flex gap-2 sm:gap-2">
-          {/* Left side: Back or Cancel */}
+          {/* Left side: Back (steps 2–4), or Cancel in dialog-only step 1 */}
           {step === 1 ? (
-            <Button
-              variant="outline"
-              onClick={() => onOpenChange(false)}
-              disabled={isFiltering}
-            >
-              Cancel
-            </Button>
+            !inline ? (
+              <Button
+                variant="outline"
+                onClick={() => onOpenChange(false)}
+                disabled={isFiltering}
+              >
+                Cancel
+              </Button>
+            ) : null
+          ) : tourWorkspace ? (
+            <span className="w-[52px]" aria-hidden />
           ) : (
             <Button
               variant="outline"
-              onClick={() => setStep((step - 1) as 1 | 2)}
+              onClick={() => {
+                if (step === 2) onApplicationTimerReset?.();
+                setStep((step - 1) as 1 | 2 | 3);
+              }}
             >
               <ArrowLeft className="w-4 h-4 mr-2" />
               Back
             </Button>
           )}
 
-          <div className="flex-1" />
+          <div className="flex flex-1 items-center justify-end gap-3 min-w-0">
+            {step === 1 && filterGateError && (
+              <p className="text-sm text-red-500 text-right leading-snug flex-1 min-w-0">
+                {filterGateError}
+              </p>
+            )}
 
-          {/* Right side: Step-specific actions */}
-          {step === 1 && (
-            <>
-              {filterResult && !isFiltering && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    onFilterClear();
-                    setJobDescription("");
-                  }}
-                >
-                  <Filter className="w-4 h-4 mr-2" />
-                  Filter Again
-                </Button>
+            {step === 1 && (
+              <>
+                {filterResult && !isFiltering && !tourWorkspace && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onFilterClear();
+                      setJobDescription("");
+                    }}
+                  >
+                    <Filter className="w-4 h-4 mr-2" />
+                    Filter Again
+                  </Button>
+                )}
+                {!isApply && !(tourWorkspace && step === 1) && (
+                  <Button
+                    id={tourWorkspace ? "tour-filter-btn-footer" : "tour-filter-btn"}
+                    onClick={onFilterSubmit}
+                    disabled={isFiltering || !jobDescription.trim()}
+                    className="bg-red-600 hover:bg-red-700 text-white shrink-0"
+                  >
+                    {isFiltering ? (
+                      <>
+                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                        Filtering...
+                      </>
+                    ) : (
+                      <>
+                        <Filter className="w-4 h-4 mr-2" />
+                        Filter
+                      </>
+                    )}
+                  </Button>
+                )}
+                {isApply && !isFiltering && (
+                  <Button
+                    id="tour-wizard-next"
+                    onClick={() => {
+                      if (tourWorkspace && onTourWizardNext) {
+                        handleGoToTailor();
+                        onTourWizardNext();
+                        return;
+                      }
+                      handleGoToTailor();
+                      onTourWizardNext?.();
+                    }}
+                    className="bg-green-600 hover:bg-green-700 text-white shrink-0"
+                  >
+                    Next
+                    <ArrowRight className="w-4 h-4 ml-2" />
+                  </Button>
+                )}
+              </>
+            )}
+          </div>
+
+          {step === 3 && tourWorkspace && (
+            <Button
+              id="tour-wizard-clientgpt-next"
+              disabled={!tourRequireWizardNoQuestionsNext}
+              onClick={() => {
+                if (!tourRequireWizardNoQuestionsNext) return;
+                handleGoToAddJob();
+                onTourNoQuestionsNext?.();
+              }}
+              className={cn(
+                "bg-green-600 hover:bg-green-700 text-white",
+                !tourRequireWizardNoQuestionsNext &&
+                  "opacity-50 cursor-not-allowed",
               )}
-              {!isApply && (
-                <Button
-                  onClick={onFilterSubmit}
-                  disabled={isFiltering || !jobDescription.trim()}
-                  className="bg-red-600 hover:bg-red-700 text-white"
-                >
-                  {isFiltering ? (
-                    <>
-                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                      Filtering...
-                    </>
-                  ) : (
-                    <>
-                      <Filter className="w-4 h-4 mr-2" />
-                      Filter
-                    </>
-                  )}
-                </Button>
-              )}
-              {isApply && !isFiltering && (
-                <Button
-                  onClick={handleGoToClientGPT}
-                  className="bg-green-600 hover:bg-green-700 text-white"
-                >
-                  Next
-                  <ArrowRight className="w-4 h-4 ml-2" />
-                </Button>
-              )}
-            </>
+            >
+              Next
+              <ArrowRight className="w-4 h-4 ml-2" />
+            </Button>
           )}
 
-          {step === 2 && (
+          {step === 2 && !tourWorkspace && (
+            <Button
+              id="tour-wizard-tailor-next"
+              onClick={handleGoToClientGPT}
+              className="bg-green-600 hover:bg-green-700 text-white"
+            >
+              Next
+              <ArrowRight className="w-4 h-4 ml-2" />
+            </Button>
+          )}
+
+          {step === 3 && !tourEmptyClientGpt && !tourWorkspace && (
             <Button
               onClick={handleGoToAddJob}
               className="bg-green-600 hover:bg-green-700 text-white"
@@ -1679,21 +2601,24 @@ function AddJobWizard({
             </Button>
           )}
 
-          {step === 3 && (
+          {step === 2 && tourWorkspace && (
             <Button
-              onClick={() =>
-                onSubmit({
-                  jobDescription,
-                  gptQA: gptQuestions
-                    .filter((q) => q.trim())
-                    .map((q, i) => ({
-                      question: q.trim(),
-                      answer: gptAnswers[i] || "",
-                    }))
-                    .filter((qa) => qa.answer),
-                  manualEntry,
-                })
-              }
+              id="tour-wizard-tailor-next"
+              onClick={() => {
+                handleGoToClientGPT();
+                onTourTailorNext?.();
+              }}
+              className="bg-green-600 hover:bg-green-700 text-white"
+            >
+              Next
+              <ArrowRight className="w-4 h-4 ml-2" />
+            </Button>
+          )}
+
+          {step === 4 && (
+            <Button
+              id="tour-submit-application"
+              onClick={handleSubmitApplication}
               disabled={isSubmitting}
               className="bg-red-600 hover:bg-red-700 text-white"
             >
@@ -1720,11 +2645,13 @@ function AddJobWizard({
         <CardContent className="p-6 space-y-4">
           <h2 className="text-lg font-semibold text-white flex items-center gap-2">
             {step === 1 && <Filter className="w-5 h-5 text-[#0077B5]" />}
-            {step === 2 && <Bot className="w-5 h-5 text-[#0077B5]" />}
-            {step === 3 && <Briefcase className="w-5 h-5" />}
+            {step === 2 && <Target className="w-5 h-5 text-[#0077B5]" />}
+            {step === 3 && <Bot className="w-5 h-5 text-[#0077B5]" />}
+            {step === 4 && <Briefcase className="w-5 h-5" />}
             {step === 1 && "Filter job"}
-            {step === 2 && "Application Q&A"}
-            {step === 3 && "Log application"}
+            {step === 2 && "Tailor resume"}
+            {step === 3 && "Application Q&A"}
+            {step === 4 && "Log application"}
           </h2>
           {wizardInner}
         </CardContent>
@@ -1738,11 +2665,13 @@ function AddJobWizard({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             {step === 1 && <Filter className="w-5 h-5 text-[#0077B5]" />}
-            {step === 2 && <Bot className="w-5 h-5 text-[#0077B5]" />}
-            {step === 3 && <Briefcase className="w-5 h-5" />}
+            {step === 2 && <Target className="w-5 h-5 text-[#0077B5]" />}
+            {step === 3 && <Bot className="w-5 h-5 text-[#0077B5]" />}
+            {step === 4 && <Briefcase className="w-5 h-5" />}
             {step === 1 && "Filter Job"}
-            {step === 2 && "ClientGPT"}
-            {step === 3 && "Add Application"}
+            {step === 2 && "Tailor Resume"}
+            {step === 3 && "ClientGPT"}
+            {step === 4 && "Add Application"}
           </DialogTitle>
         </DialogHeader>
         {wizardInner}

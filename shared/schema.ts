@@ -43,6 +43,7 @@ export interface Client {
   resume_url?: string;
   cover_letter_url?: string;
   resume_text?: string;
+  cover_letter_text?: string;
   client_gmail?: string;
   client_gmail_password?: string;
   target_job_titles?: string[];
@@ -51,6 +52,14 @@ export interface Client {
   exclude_keywords?: string[];
   years_of_experience?: number;
   seniority_levels?: string[];
+  work_arrangements?: string[];
+  /** Job criteria: authorized | requires_sponsorship (not EEO work_authorization) */
+  job_work_authorization?: string;
+  employment_types?: string[];
+  max_travel_percent?: string;
+  exclude_clearance_jobs?: boolean;
+  holds_active_clearance?: boolean;
+  company_sizes?: string[];
   min_salary?: number;
   onboarding_transcript?: string;
   daily_application_target?: number;
@@ -331,6 +340,7 @@ export const updateClientSchema = z.object({
   resume_url: z.string().optional(),
   cover_letter_url: z.string().optional(),
   resume_text: z.string().optional(),
+  cover_letter_text: z.string().optional(),
   client_gmail: z.string().optional(),
   client_gmail_password: z.string().optional(),
   contact_email: z.string().email().optional().nullable(),
@@ -343,6 +353,13 @@ export const updateClientSchema = z.object({
   exclude_keywords: z.array(z.string()).optional(),
   years_of_experience: z.number().optional(),
   seniority_levels: z.array(z.string()).optional(),
+  work_arrangements: z.array(z.string()).optional(),
+  job_work_authorization: z.string().optional(),
+  employment_types: z.array(z.string()).optional(),
+  max_travel_percent: z.string().optional(),
+  exclude_clearance_jobs: z.boolean().optional(),
+  holds_active_clearance: z.boolean().optional(),
+  company_sizes: z.array(z.string()).optional(),
   min_salary: z.number().optional(),
   onboarding_transcript: z.string().optional(),
   daily_application_target: z.number().optional(),

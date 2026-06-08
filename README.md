@@ -5,7 +5,7 @@ Individual job-search community platform. **Separate Supabase project and databa
 ## Phase 1 (current)
 
 - Member login (email + password; magic link button UI placeholder for later)
-- Dashboard: daily goal (25), weekly apps, top 3 leaderboard (no pay, no queue)
+- Dashboard: daily goal (10), weekly apps, top 3 leaderboard (no pay, no queue)
 - Job Criteria, Documents, Interviews (self-serve prep docs), Applications (Applying + All tabs)
 - Community-wide leaderboard (First name + last initial), Sunday 10PM ET week reset
 
@@ -47,10 +47,12 @@ VALUES ('auth-user-uuid', 'member@example.com', 'Jane', 'Doe');
 
 ```bash
 npm install
-npm run dev
+npm run dev:local
 ```
 
-App: http://localhost:5000
+App: **http://localhost:5173**
+
+> **macOS:** Port 5000 is often taken by **AirPlay Receiver** (System Settings → General → AirDrop & Handoff → turn off “AirPlay Receiver”). Use `dev:local` (port 5173) instead of fighting port 5000. Replit still uses port 5000 via `PORT` in `.replit`.
 
 ## Creating members
 

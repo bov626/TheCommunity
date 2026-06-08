@@ -1,11 +1,10 @@
-import { Redirect } from "wouter";
-import { useOnboarding } from "@/lib/onboardingContext";
+import { OnboardingLockOverlay } from "@/components/onboarding-lock-overlay";
 import LeaderboardPage from "@/pages/leaderboard";
 
 export default function MemberLeaderboardPage() {
-  const { hubUnlocked } = useOnboarding();
-  if (!hubUnlocked) {
-    return <Redirect to="/" />;
-  }
-  return <LeaderboardPage />;
+  return (
+    <OnboardingLockOverlay>
+      <LeaderboardPage />
+    </OnboardingLockOverlay>
+  );
 }

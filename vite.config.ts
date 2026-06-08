@@ -1,4 +1,4 @@
-import { defineConfig } from "vite";
+import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import path from "path";
@@ -36,6 +36,8 @@ export default defineConfig({
     },
   },
   root: path.resolve(import.meta.dirname, "client"),
+  /** Load VITE_* from community-hub/.env (not client/.env) */
+  envDir: path.resolve(import.meta.dirname),
   build: {
     outDir: path.resolve(import.meta.dirname, "dist/public"),
     emptyOutDir: true,
@@ -53,5 +55,13 @@ export default defineConfig({
         changeOrigin: true,
       },
     },
+  },
+  test: {
+    environment: "happy-dom",
+    include: [
+      "src/**/*.test.{ts,tsx}",
+      "../server/**/*.test.ts",
+    ],
+    setupFiles: ["src/test/setup.ts"],
   },
 });

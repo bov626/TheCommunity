@@ -26,6 +26,7 @@ import type {
 } from "@shared/schema";
 import { supabase } from "./supabase";
 import { isUiPreviewMode } from "./previewMode";
+import { getStoredPreviewAccountId } from "./previewAccounts";
 
 const API_BASE = "/api";
 
@@ -38,6 +39,10 @@ export async function apiFetch(
   };
 
   const preview = await isUiPreviewMode();
+  if (preview) {
+    (headers as Record<string, string>)["X-Preview-Member-Id"] =
+      getStoredPreviewAccountId();
+  }
   if (!preview && supabase) {
     const {
       data: { session },
@@ -55,6 +60,33 @@ export async function apiFetch(
   });
 }
 
+export type MagicLinkRequestResult =
+  | { ok: true; branded: boolean }
+  | { ok: false; fallback: "supabase" };
+
+export async function requestMagicLink(
+  email: string,
+  redirectTo: string,
+): Promise<MagicLinkRequestResult> {
+  const res = await apiFetch(`${API_BASE}/auth/magic-link`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email, redirectTo }),
+  });
+
+  if (res.status === 501) {
+    return { ok: false, fallback: "supabase" };
+  }
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => null);
+    throw new Error(err?.error || "Could not send magic link.");
+  }
+
+  const data = (await res.json()) as { ok?: boolean; branded?: boolean };
+  return { ok: true, branded: Boolean(data.branded) };
+}
+
 // Applier Stats type
 export interface ApplierStats {
   dailyApps: number;
@@ -67,8 +99,12 @@ export interface ApplierStats {
   dailyEarnings: number;
   estimatedBasePay: number;
   interviewRate: number;
+  responseRate: number;
+  interviewCount?: number;
+  denialCount?: number;
   jobsWaiting: number;
   totalApps: number;
+  streakDays: number;
 }
 
 // Fetch applier dashboard stats
@@ -78,6 +114,35 @@ export async function fetchApplierStats(
   const res = await apiFetch(`${API_BASE}/applier-stats/${applierId}`);
   if (!res.ok) throw new Error("Failed to fetch applier stats");
   return res.json();
+}
+
+export async function updateMemberDailyGoal(
+  memberId: string,
+  dailyGoal: number,
+): Promise<{ dailyGoal: number }> {
+  const res = await apiFetch(`${API_BASE}/members/${memberId}/daily-goal`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ daily_goal: dailyGoal }),
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(body.error || "Failed to update daily goal");
+  }
+  const data = await res.json();
+  window.dispatchEvent(new Event("member-stats-changed"));
+  return data;
+}
+
+/** @deprecated Tour submit uses manual-linkedin upsert; kept for legacy callers. */
+export async function ensureTourHooliApplication(): Promise<Application> {
+  const res = await apiFetch(`${API_BASE}/applications/tour-hooli`, {
+    method: "POST",
+  });
+  if (!res.ok) throw new Error("Failed to create tour application");
+  const app = await res.json();
+  window.dispatchEvent(new Event("member-stats-changed"));
+  return app;
 }
 
 // Leaderboard
@@ -124,19 +189,21 @@ export async function dismissNotification(id: string): Promise<void> {
   await apiFetch(`${API_BASE}/notifications/${id}/read`, { method: "POST" });
 }
 
-// Document upload - get presigned URL
+// Document upload — Supabase signed URL (requires auth + documentType)
 export async function requestUploadUrl(file: {
   name: string;
   size: number;
   type: string;
+  documentType: "resume" | "cover-letter";
 }) {
-  const res = await apiFetch(`${API_BASE}/uploads/request-url`, {
+  const res = await apiFetch(`${API_BASE}/member/uploads/request-url`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       name: file.name,
       size: file.size,
       contentType: file.type,
+      documentType: file.documentType,
     }),
   });
   if (!res.ok) throw new Error("Failed to get upload URL");
@@ -164,12 +231,21 @@ export async function fetchClientDocuments(
 
 export async function saveClientDocument(
   clientId: string,
-  document: Omit<InsertClientDocument, "client_id">,
+  document: {
+    document_type: string;
+    object_path: string;
+    file_name: string;
+    content_type?: string;
+    file_url?: string;
+  },
 ): Promise<ClientDocument> {
   const res = await apiFetch(`${API_BASE}/clients/${clientId}/documents`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(document),
+    body: JSON.stringify({
+      ...document,
+      file_url: document.file_url ?? document.object_path,
+    }),
   });
   if (!res.ok) throw new Error("Failed to save client document");
   return res.json();
@@ -221,6 +297,27 @@ export async function updateClient(
     body: JSON.stringify(updates),
   });
   if (!res.ok) throw new Error("Failed to update client");
+  return res.json();
+}
+
+export async function updateMemberProfile(
+  firstName: string,
+  lastName: string,
+): Promise<Client> {
+  const res = await apiFetch(`${API_BASE}/me/profile`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      first_name: firstName,
+      last_name: lastName,
+    }),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(
+      (body as { error?: string }).error || "Failed to update profile",
+    );
+  }
   return res.json();
 }
 
@@ -697,25 +794,49 @@ export interface JobFilterResult {
   job_title: string;
   reason: string;
   skip_category: string;
+  duplicate_of?: {
+    id: string;
+    job_title: string;
+    company_name: string;
+    applied_at: string | null;
+    applied_date: string | null;
+  };
 }
 
 export async function filterJobDescription(
-  clientId: string,
   jobDescription: string,
 ): Promise<JobFilterResult> {
   const res = await apiFetch(`${API_BASE}/job-filter`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      client_id: clientId,
-      job_description: jobDescription,
-    }),
+    body: JSON.stringify({ job_description: jobDescription }),
   });
   if (!res.ok) {
     const error = await res
       .json()
       .catch(() => ({ error: "Failed to filter job" }));
     throw new Error(error.error || "Failed to filter job");
+  }
+  return res.json();
+}
+
+export async function fetchSynonymousJobTitles(
+  titles: string[],
+  limit?: number,
+): Promise<{ titles: string[] }> {
+  const res = await apiFetch(`${API_BASE}/synonymous-job-titles`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      titles,
+      ...(limit != null ? { limit } : {}),
+    }),
+  });
+  if (!res.ok) {
+    const error = await res
+      .json()
+      .catch(() => ({ error: "Failed to generate synonymous titles" }));
+    throw new Error(error.error || "Failed to generate synonymous titles");
   }
   return res.json();
 }
@@ -768,7 +889,48 @@ export async function askClientGPTAnswers(
   return res.json();
 }
 
-// Resume Tailor API
+// Resume Tailor — summary & skills sections (member wizard)
+export type ResumeTailorSkillLine = {
+  label: string;
+  before: string;
+  after: string;
+  added: string[];
+  removed: string[];
+  note?: string;
+};
+
+export type ResumeTailorSectionsResponse = {
+  coverage_percent: number;
+  missing_keywords: string[];
+  role_label: string;
+  summary: {
+    before: string;
+    after: string;
+    added: string[];
+    removed: string[];
+    note?: string;
+  };
+  skill_lines: ResumeTailorSkillLine[];
+};
+
+export async function tailorResumeSections(
+  jobDescription: string,
+): Promise<ResumeTailorSectionsResponse> {
+  const res = await apiFetch(`${API_BASE}/resume-tailor-sections`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ job_description: jobDescription }),
+  });
+  if (!res.ok) {
+    const error = await res
+      .json()
+      .catch(() => ({ error: "Failed to tailor resume" }));
+    throw new Error(error.error || "Failed to tailor resume");
+  }
+  return res.json();
+}
+
+// Resume Tailor API (legacy applier — plain text suggestions)
 export interface ResumeTailorResponse {
   suggestions: string;
   client_name: string;
@@ -949,4 +1111,101 @@ export async function sendTraineeEmail(
     throw new Error(err?.error || "Failed to send trainee email");
   }
   return res.json();
+}
+
+export type AdminMemberProgress = {
+  questionnaire_completed: boolean;
+  has_logged_in: boolean;
+  tour_completed: boolean;
+  has_application: boolean;
+};
+
+export type AdminMember = {
+  id: string;
+  email: string;
+  first_name: string;
+  last_name: string;
+  status: string;
+  created_at: string | null;
+  progress: AdminMemberProgress;
+};
+
+export async function fetchAdminMembers(): Promise<AdminMember[]> {
+  const res = await apiFetch(`${API_BASE}/admin/members`);
+  if (!res.ok) {
+    const err = await res.json().catch(() => null);
+    throw new Error(err?.error || "Failed to fetch members");
+  }
+  return res.json();
+}
+
+export type AdminMemberDocumentAccess = {
+  available: boolean;
+  downloadUrl: string | null;
+  fileName: string | null;
+  legacyOnly?: boolean;
+};
+
+export type AdminMemberApplicationStats = {
+  totalApplications: number;
+  avgTimePerApp: string;
+  interviewCount: number;
+};
+
+export type AdminMemberDetail = AdminMember & {
+  questionnaire_completed: boolean;
+  linkedin_url: string | null;
+  onboarding: {
+    answers: Record<string, unknown>;
+    totalPoints: number;
+    tier: string | null;
+    linkedIn: string | null;
+    resumePath: string | null;
+    coverLetterPath: string | null;
+    submittedAt: string | null;
+  } | null;
+  application_stats: AdminMemberApplicationStats | null;
+  documents: {
+    resume: AdminMemberDocumentAccess;
+    coverLetter: AdminMemberDocumentAccess;
+    linkedIn: { available: boolean; url: string | null };
+  };
+};
+
+export async function fetchAdminMemberDetail(
+  memberId: string,
+): Promise<AdminMemberDetail> {
+  const res = await apiFetch(`${API_BASE}/admin/members/${memberId}`);
+  if (!res.ok) {
+    const err = await res.json().catch(() => null);
+    throw new Error(err?.error || "Failed to fetch member");
+  }
+  return res.json();
+}
+
+export async function createAdminMember(input: {
+  first_name: string;
+  last_name: string;
+  email: string;
+}): Promise<{ member: AdminMember; generatedPassword: string }> {
+  const res = await apiFetch(`${API_BASE}/admin/members`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => null);
+    throw new Error(err?.error || "Failed to create member");
+  }
+  return res.json();
+}
+
+export async function deleteAdminMember(memberId: string): Promise<void> {
+  const res = await apiFetch(`${API_BASE}/admin/members/${memberId}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => null);
+    throw new Error(err?.error || "Failed to delete member");
+  }
 }

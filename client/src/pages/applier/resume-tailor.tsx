@@ -112,7 +112,7 @@ export default function ResumeTailorPage() {
           Resume Tailor
         </h1>
         <p className="text-muted-foreground mt-1">
-          Analyze keyword gaps and get targeted suggestions rate
+          Analyze requirement gaps and get subtle, ATS-aligned suggestions
         </p>
       </div>
 
@@ -124,10 +124,11 @@ export default function ResumeTailorPage() {
               Research-backed approach:
             </span>
             <span className="text-muted-foreground ml-1">
-              Target 60-80% keyword coverage. We dont need to add ALL the
-              keywords, as that would look fishy. But we want to get most of
-              them. ATS also use semantic matching meaningvthe exact phrasing
-              doesn't matter(e.g. "Leader" vs "Leadership")
+              We align terminology with weighted JD requirements — not keyword
+              stuffing. ATS score required vs preferred qualifications and accept
+              semantic equivalents (e.g. Tableau on your resume counts for a
+              Power BI requirement). A few surgical edits beat padding every JD
+              term into your skills list.
             </span>
           </div>
         </CardContent>

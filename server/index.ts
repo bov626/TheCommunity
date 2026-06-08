@@ -1,3 +1,4 @@
+import "dotenv/config";
 import express, { type Request, Response, NextFunction } from "express";
 import { registerRoutes } from "./routes";
 import { serveStatic } from "./static";
@@ -112,17 +113,14 @@ app.use((req, res, next) => {
     });
   };
 
-  httpServer.on("error", async (err: NodeJS.ErrnoException) => {
+  httpServer.on("error", (err: NodeJS.ErrnoException) => {
     if (err.code === "EADDRINUSE") {
-      log(`Port ${port} is in use, attempting to free it...`);
-      const { execSync } = await import("child_process");
-      try {
-        execSync(`fuser -k ${port}/tcp`, { stdio: "ignore" });
-      } catch {}
-      setTimeout(startServer, 2000);
-    } else {
-      throw err;
+      log(
+        `Port ${port} is already in use. On macOS, AirPlay Receiver often uses 5000 — run: PORT=5173 npm run dev:local`,
+      );
+      process.exit(1);
     }
+    throw err;
   });
 
   startServer();

@@ -29,7 +29,10 @@ export async function requireMember(
       return res.status(401).json({ error: "Unauthorized" });
     }
 
-    const member = await memberStorage.getMemberByEmail(user.email);
+    let member = await memberStorage.getMemberByEmail(user.email);
+    if (!member && user.id) {
+      member = await memberStorage.getMember(user.id);
+    }
     if (!member) {
       return res.status(403).json({
         error:

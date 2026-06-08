@@ -9,7 +9,7 @@ CREATE TABLE members (
   last_name TEXT NOT NULL,
   created_at TIMESTAMPTZ DEFAULT now(),
   updated_at TIMESTAMPTZ DEFAULT now(),
-  daily_application_target INTEGER NOT NULL DEFAULT 25,
+  daily_application_target INTEGER NOT NULL DEFAULT 10,
   -- Job criteria (same shape as Reviewer Hub clients)
   target_job_titles TEXT[] DEFAULT '{}',
   required_skills TEXT[] DEFAULT '{}',
@@ -17,6 +17,13 @@ CREATE TABLE members (
   exclude_keywords TEXT[] DEFAULT '{}',
   years_of_experience INTEGER,
   seniority_levels TEXT[] DEFAULT '{}',
+  work_arrangements TEXT[] DEFAULT '{}',
+  job_work_authorization TEXT,
+  employment_types TEXT[] DEFAULT '{}',
+  max_travel_percent TEXT,
+  exclude_clearance_jobs BOOLEAN DEFAULT true,
+  holds_active_clearance BOOLEAN DEFAULT false,
+  company_sizes TEXT[] DEFAULT '{}',
   min_salary INTEGER,
   job_criteria_signoff BOOLEAN DEFAULT false,
   resume_approved BOOLEAN DEFAULT false,
@@ -24,8 +31,14 @@ CREATE TABLE members (
   resume_url TEXT,
   cover_letter_url TEXT,
   resume_text TEXT,
+  cover_letter_text TEXT,
   linkedin_url TEXT,
+  -- onboarding = questionnaire/call not done; applying = hub active
+  status TEXT NOT NULL DEFAULT 'onboarding',
   onboarding_transcript TEXT,
+  questionnaire_completed BOOLEAN NOT NULL DEFAULT false,
+  call_booked BOOLEAN NOT NULL DEFAULT false,
+  tour_completed BOOLEAN NOT NULL DEFAULT false,
   -- Documents revision feedback (JSON)
   document_feedback JSONB DEFAULT '{"resume":{"text":"","status":null},"cover-letter":{"text":"","status":null},"linkedin":{"text":"","status":null}}'::jsonb
 );

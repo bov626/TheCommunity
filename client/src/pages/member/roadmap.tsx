@@ -1,6 +1,4 @@
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Briefcase, Vote } from "lucide-react";
+import { DashboardRoadmap } from "@/components/dashboard-roadmap";
 
 export default function RoadmapPage() {
   return (
@@ -9,32 +7,14 @@ export default function RoadmapPage() {
         <h1 className="text-3xl font-bold tracking-tight text-white">
           Roadmap
         </h1>
-        <p className="text-muted-foreground mt-1">
-          Vote on what we build next for the community.
+        <p className="text-muted-foreground mt-1 max-w-2xl">
+          Updates that members have been asking for. Vote within the community
+          and we will prioritize the winner.
         </p>
       </div>
-
-      <Card className="bg-[#111] border-white/10 border-dashed">
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-white">
-            <Briefcase className="w-5 h-5 text-primary" />
-            Review Queue
-            <Badge variant="outline" className="ml-2 border-primary/30 text-primary">
-              Coming soon
-            </Badge>
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4 text-muted-foreground">
-          <p>
-            The automated job feed and review queue from Reviewer Hub is on the
-            roadmap. Community voting will decide when we ship it.
-          </p>
-          <div className="flex items-center gap-2 text-sm text-white/60">
-            <Vote className="w-4 h-4" />
-            Voting opens in a future release.
-          </div>
-        </CardContent>
-      </Card>
+      <div className="pt-2">
+        <DashboardRoadmap />
+      </div>
     </div>
   );
 }

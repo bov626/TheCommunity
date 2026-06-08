@@ -76,6 +76,28 @@ export function getWeekBoundaries(which: ("current" | "last") = "current"): {
   }
 }
 
+/** Best timestamp for leaderboard week windows (applied → date → created). */
+export function applicationEffectiveDate(app: {
+  applied_at?: string | null;
+  applied_date?: string | null;
+  created_at?: string | null;
+}): Date {
+  const raw = app.applied_at || app.applied_date || app.created_at || "";
+  const d = new Date(raw);
+  return Number.isNaN(d.getTime()) ? new Date(0) : d;
+}
+
+export function countApplicationsInRange(
+  apps: Parameters<typeof applicationEffectiveDate>[0][],
+  start: Date,
+  end: Date,
+): number {
+  return apps.filter((a) => {
+    const d = applicationEffectiveDate(a);
+    return d >= start && d < end;
+  }).length;
+}
+
 /** Day of week in Eastern (0 = Sunday, 1 = Monday, ..., 6 = Saturday). */
 export function getDayOfWeekET(date: Date): number {
   const etStr = date.toLocaleString("en-US", { timeZone: "America/New_York" });
@@ -179,9 +201,7 @@ export function buildLeaderboardEntries(
       (a) => a.applier_id === applier.id,
     );
     const applierApps = allApplierApps.filter((a) => {
-      const appDate = new Date(
-        a.applied_at || a.applied_date || a.created_at || "",
-      );
+      const appDate = applicationEffectiveDate(a);
       return appDate >= start && appDate < end;
     });
     const statusTaggedThisWeek = allApplierApps.filter((a) => {
@@ -224,9 +244,7 @@ export function buildLeaderboardEntries(
 
     // Find earliest application timestamp for tiebreaker
     const earliestApp = applierApps.reduce<Date | null>((earliest, a) => {
-      const d = new Date(
-        a.applied_at || a.applied_date || a.created_at || "",
-      );
+      const d = applicationEffectiveDate(a);
       if (!earliest || d < earliest) return d;
       return earliest;
     }, null);
@@ -274,7 +292,7 @@ export function buildLeaderboardEntries(
   }));
 }
 
-/** Community hub: leaderboard by members with First name + last initial */
+/** Community hub: leaderboard by members (first + last name). */
 export function buildMemberLeaderboardEntries({
   start,
   end,
@@ -304,9 +322,7 @@ export function buildMemberLeaderboardEntries({
       (a) => a.applier_id === member.id,
     );
     const memberApps = allMemberApps.filter((a) => {
-      const appDate = new Date(
-        a.applied_at || a.applied_date || a.created_at || "",
-      );
+      const appDate = applicationEffectiveDate(a);
       return appDate >= start && appDate < end;
     });
     const statusTaggedThisWeek = allMemberApps.filter((a) => {
@@ -346,9 +362,7 @@ export function buildMemberLeaderboardEntries({
         : "-";
 
     const earliestApp = memberApps.reduce<Date | null>((earliest, a) => {
-      const d = new Date(
-        a.applied_at || a.applied_date || a.created_at || "",
-      );
+      const d = applicationEffectiveDate(a);
       if (!earliest || d < earliest) return d;
       return earliest;
     }, null);

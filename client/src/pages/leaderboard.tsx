@@ -1,7 +1,5 @@
 import { useState, useEffect } from "react";
 import { Card, CardContent } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Skeleton } from "@/components/ui/skeleton";
 import {
   Trophy,
   Medal,
@@ -9,8 +7,6 @@ import {
   Clock,
   Briefcase,
   XCircle,
-  HandshakeIcon,
-  Gift,
   AlertCircle,
   ChevronDown,
   ChevronUp,
@@ -18,100 +14,128 @@ import {
   Users,
 } from "lucide-react";
 import { fetchLeaderboard } from "@/lib/api";
-import { Grid } from "ldrs/react";
-import "ldrs/react/Grid.css";
-import { AnnotatedLoader, ldrsAnimDefaults } from "@/components/AnnotatedLoader";
+import { PageLoader } from "@/components/page-loader";
 import { useUser } from "@/lib/userContext";
+import { useOnboarding } from "@/lib/onboardingContext";
+import { useTourUI } from "@/lib/tour-ui-context";
+import { buildTourLeaderboardResponse } from "@/lib/tour-staged-data";
 import type { LeaderboardResponse, LeaderboardEntry } from "@shared/schema";
+import { entryRates } from "@/lib/leaderboardRates";
+import { cn } from "@/lib/utils";
 
 type TabValue = "current" | "last" | "alltime";
 
 const EXPLAINER_STORAGE_KEY = "leaderboard-explainer-dismissed";
 
-function formatWeekRange(start: string, end: string): string {
-  const s = new Date(start);
-  const e = new Date(end);
-  const opts: Intl.DateTimeFormatOptions = { month: "short", day: "numeric" };
-  return `${s.toLocaleDateString("en-US", opts)} - ${e.toLocaleDateString("en-US", opts)}`;
+const TRACKED_METRICS = [
+  {
+    icon: Send,
+    title: "Applications",
+    description: "More shots on goal.",
+  },
+  {
+    icon: XCircle,
+    title: "Denials",
+    description:
+      "Any response is good, they mean your applications are being read.",
+  },
+  {
+    icon: Briefcase,
+    title: "Interviews",
+    description: "Outside of offers, this is the ultimate goal.",
+  },
+  {
+    icon: Clock,
+    title: "TPM",
+    description:
+      "Time per application, speed is critical if we want volume.",
+  },
+] as const;
+
+function parseLeaderboardDate(value: string | undefined): Date | null {
+  if (!value) return null;
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? null : d;
 }
 
-function ExplainerCard() {
+function formatWeekRange(start: string, end: string): string {
+  const s = parseLeaderboardDate(start);
+  const e = parseLeaderboardDate(end);
+  if (!s || !e) return "";
+  const opts: Intl.DateTimeFormatOptions = {
+    month: "short",
+    day: "numeric",
+  };
+  return `${s.toLocaleDateString("en-US", opts)} – ${e.toLocaleDateString("en-US", opts)}`;
+}
+
+function ExplainerCard({
+  forceOpen,
+  onOpen,
+}: {
+  forceOpen?: boolean;
+  onOpen?: () => void;
+}) {
   const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    if (forceOpen && !open) {
+      setOpen(true);
+      onOpen?.();
+    }
+  }, [forceOpen, open, onOpen]);
 
   const toggle = () => {
     const next = !open;
     setOpen(next);
-    if (!next) {
+    if (next) {
+      onOpen?.();
+    } else {
       localStorage.setItem(EXPLAINER_STORAGE_KEY, "true");
     }
   };
 
   return (
-    <Card className="bg-[#111] border-white/10">
+    <Card
+      id="tour-leaderboard-metrics"
+      className={cn(
+        "bg-[#111] border-white/10",
+        !open && "h-9 overflow-hidden",
+      )}
+    >
       <button
+        type="button"
         onClick={toggle}
-        className="w-full px-6 py-4 flex items-center gap-2 text-left"
+        className="w-full h-9 px-3 flex items-center justify-between gap-2 text-left"
       >
         <span className="text-sm font-medium text-white">
           What do we track &amp; why?
         </span>
         {open ? (
-          <ChevronUp className="w-4 h-4 text-muted-foreground" />
+          <ChevronUp className="w-4 h-4 text-muted-foreground shrink-0" />
         ) : (
-          <ChevronDown className="w-4 h-4 text-muted-foreground" />
+          <ChevronDown className="w-4 h-4 text-muted-foreground shrink-0" />
         )}
       </button>
       {open && (
         <CardContent className="pt-0 pb-5 px-6">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="flex gap-3">
-              <div className="w-9 h-9 rounded-lg bg-primary/10 flex items-center justify-center shrink-0">
-                <Send className="w-4 h-4 text-primary" />
+          <div className="flex flex-col gap-4 sm:grid sm:grid-cols-2 sm:gap-4 lg:flex lg:flex-row lg:gap-6 w-full">
+            {TRACKED_METRICS.map(({ icon: Icon, title, description }) => (
+              <div
+                key={title}
+                className="flex gap-3 min-w-0 w-full sm:w-auto lg:flex-1 lg:basis-0"
+              >
+                <div className="w-9 h-9 rounded-lg bg-primary/10 flex items-center justify-center shrink-0">
+                  <Icon className="w-4 h-4 text-primary" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium text-white">{title}</p>
+                  <p className="text-xs text-muted-foreground mt-0.5 leading-snug">
+                    {description}
+                  </p>
+                </div>
               </div>
-              <div>
-                <p className="text-sm font-medium text-white">Applications</p>
-                <p className="text-xs text-muted-foreground mt-0.5">
-                  More shots on goal means more chances for your client to land
-                  interviews.
-                </p>
-              </div>
-            </div>
-            <div className="flex gap-3">
-              <div className="w-9 h-9 rounded-lg bg-primary/10 flex items-center justify-center shrink-0">
-                <XCircle className="w-4 h-4 text-primary" />
-              </div>
-              <div>
-                <p className="text-sm font-medium text-white">Denials</p>
-                <p className="text-xs text-muted-foreground mt-0.5">
-                  Denials are a good sign&mdash;they mean your applications are
-                  actually being read by recruiters.
-                </p>
-              </div>
-            </div>
-            <div className="flex gap-3">
-              <div className="w-9 h-9 rounded-lg bg-primary/10 flex items-center justify-center shrink-0">
-                <Briefcase className="w-4 h-4 text-primary" />
-              </div>
-              <div>
-                <p className="text-sm font-medium text-white">Interviews</p>
-                <p className="text-xs text-muted-foreground mt-0.5">
-                  The ultimate goal. Proof that your applications are landing and
-                  making an impact.
-                </p>
-              </div>
-            </div>
-            <div className="flex gap-3">
-              <div className="w-9 h-9 rounded-lg bg-primary/10 flex items-center justify-center shrink-0">
-                <Clock className="w-4 h-4 text-primary" />
-              </div>
-              <div>
-                <p className="text-sm font-medium text-white">Avg Time/App</p>
-                <p className="text-xs text-muted-foreground mt-0.5">
-                  Speed creates opportunity. The faster each app takes, the more
-                  chances you create for your client.
-                </p>
-              </div>
-            </div>
+            ))}
           </div>
         </CardContent>
       )}
@@ -184,22 +208,21 @@ function PodiumCard({
         </p>
         <p className="text-xs text-muted-foreground mt-1">applications</p>
 
-        <div className="grid grid-cols-2 gap-3 mt-4 text-sm">
-          <div className="flex items-center gap-1.5 justify-center text-muted-foreground">
+        <p
+          className={`${rank === 1 ? "text-2xl" : rank === 2 ? "text-xl" : "text-lg"} font-bold text-white mt-4`}
+        >
+          {entry.avgTimePerApp}
+          <span className="text-sm font-normal text-muted-foreground">/app</span>
+        </p>
+
+        <div className="flex justify-center gap-6 mt-4 text-sm text-muted-foreground">
+          <div className="flex items-center gap-1.5">
             <Briefcase className="w-3.5 h-3.5" />
             <span>{entry.interviews} interviews</span>
           </div>
-          <div className="flex items-center gap-1.5 justify-center text-muted-foreground">
+          <div className="flex items-center gap-1.5">
             <XCircle className="w-3.5 h-3.5" />
             <span>{entry.denials} denials</span>
-          </div>
-          <div className="flex items-center gap-1.5 justify-center text-muted-foreground">
-            <HandshakeIcon className="w-3.5 h-3.5" />
-            <span>{entry.offers} offers</span>
-          </div>
-          <div className="flex items-center gap-1.5 justify-center text-muted-foreground">
-            <Clock className="w-3.5 h-3.5" />
-            <span>{entry.avgTimePerApp}/app</span>
           </div>
         </div>
       </CardContent>
@@ -229,7 +252,10 @@ function PodiumSection({ entries }: { entries: LeaderboardEntry[] }) {
   }
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+    <div
+      id="tour-leaderboard-podium"
+      className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end"
+    >
       {/* #2 - Left */}
       <div className="order-2 md:order-1">
         {second ? <PodiumCard entry={second} rank={2} /> : <div />}
@@ -265,7 +291,7 @@ function FullRankingsTable({ entries }: { entries: LeaderboardEntry[] }) {
             <tr className="border-b border-white/10 text-muted-foreground">
               <th className="text-left py-3 px-4 font-medium">Rank</th>
               <th className="text-left py-3 px-4 font-medium">Name</th>
-              <th className="text-right py-3 px-4 font-medium">Apps</th>
+              <th className="text-right py-3 px-4 font-medium">Applications</th>
               <th className="text-right py-3 px-4 font-medium hidden sm:table-cell">
                 Interviews
               </th>
@@ -273,15 +299,20 @@ function FullRankingsTable({ entries }: { entries: LeaderboardEntry[] }) {
                 Denials
               </th>
               <th className="text-right py-3 px-4 font-medium hidden md:table-cell">
-                Offers
+                Int. rate
               </th>
               <th className="text-right py-3 px-4 font-medium hidden md:table-cell">
+                Resp. rate
+              </th>
+              <th className="text-right py-3 px-4 font-medium hidden lg:table-cell">
                 Avg Time
               </th>
             </tr>
           </thead>
           <tbody>
-            {entries.map((entry) => (
+            {entries.map((entry) => {
+              const { interviewRate, responseRate } = entryRates(entry);
+              return (
               <tr
                 key={entry.applierId}
                 className={`border-b border-white/5 ${entry.isCurrentUser ? "bg-primary/10" : ""}`}
@@ -305,13 +336,17 @@ function FullRankingsTable({ entries }: { entries: LeaderboardEntry[] }) {
                   {entry.denials}
                 </td>
                 <td className="py-3 px-4 text-right text-muted-foreground hidden md:table-cell">
-                  {entry.offers}
+                  {interviewRate}%
                 </td>
                 <td className="py-3 px-4 text-right text-muted-foreground hidden md:table-cell">
+                  {responseRate}%
+                </td>
+                <td className="py-3 px-4 text-right text-muted-foreground hidden lg:table-cell">
                   {entry.avgTimePerApp}
                 </td>
               </tr>
-            ))}
+            );
+            })}
           </tbody>
         </table>
       </CardContent>
@@ -333,7 +368,7 @@ function RankingsTable({ entries }: { entries: LeaderboardEntry[] }) {
             <tr className="border-b border-white/10 text-muted-foreground">
               <th className="text-left py-3 px-4 font-medium">Rank</th>
               <th className="text-left py-3 px-4 font-medium">Name</th>
-              <th className="text-right py-3 px-4 font-medium">Apps</th>
+              <th className="text-right py-3 px-4 font-medium">Applications</th>
               <th className="text-right py-3 px-4 font-medium hidden sm:table-cell">
                 Interviews
               </th>
@@ -341,15 +376,20 @@ function RankingsTable({ entries }: { entries: LeaderboardEntry[] }) {
                 Denials
               </th>
               <th className="text-right py-3 px-4 font-medium hidden md:table-cell">
-                Offers
+                Int. rate
               </th>
               <th className="text-right py-3 px-4 font-medium hidden md:table-cell">
+                Resp. rate
+              </th>
+              <th className="text-right py-3 px-4 font-medium hidden lg:table-cell">
                 Avg Time
               </th>
             </tr>
           </thead>
           <tbody>
-            {remaining.map((entry) => (
+            {remaining.map((entry) => {
+              const { interviewRate, responseRate } = entryRates(entry);
+              return (
               <tr
                 key={entry.applierId}
                 className="border-b border-white/5"
@@ -368,13 +408,17 @@ function RankingsTable({ entries }: { entries: LeaderboardEntry[] }) {
                   {entry.denials}
                 </td>
                 <td className="py-3 px-4 text-right text-muted-foreground hidden md:table-cell">
-                  {entry.offers}
+                  {interviewRate}%
                 </td>
                 <td className="py-3 px-4 text-right text-muted-foreground hidden md:table-cell">
+                  {responseRate}%
+                </td>
+                <td className="py-3 px-4 text-right text-muted-foreground hidden lg:table-cell">
                   {entry.avgTimePerApp}
                 </td>
               </tr>
-            ))}
+            );
+            })}
           </tbody>
         </table>
       </CardContent>
@@ -387,6 +431,7 @@ function YourStatsRow({ entries }: { entries: LeaderboardEntry[] }) {
   if (!myEntry || myEntry.rank <= 3) return null;
   const leader = entries[0];
   const gap = leader ? leader.applicationCount - myEntry.applicationCount : 0;
+  const { interviewRate, responseRate } = entryRates(myEntry);
 
   return (
     <Card className="bg-[#111] border-white/10">
@@ -416,9 +461,12 @@ function YourStatsRow({ entries }: { entries: LeaderboardEntry[] }) {
                 {myEntry.denials} denials
               </td>
               <td className="py-4 px-4 text-right text-muted-foreground hidden md:table-cell">
-                {myEntry.offers} offers
+                {interviewRate}% int.
               </td>
               <td className="py-4 px-4 text-right text-muted-foreground hidden md:table-cell">
+                {responseRate}% resp.
+              </td>
+              <td className="py-4 px-4 text-right text-muted-foreground hidden lg:table-cell">
                 {myEntry.avgTimePerApp}/app
               </td>
             </tr>
@@ -429,23 +477,14 @@ function YourStatsRow({ entries }: { entries: LeaderboardEntry[] }) {
   );
 }
 
-function LoadingSkeleton() {
-  return (
-    <div className="space-y-6">
-      <Skeleton className="h-12 w-64 bg-white/5" />
-      <Skeleton className="h-16 w-full bg-white/5" />
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <Skeleton className="h-64 bg-white/5" />
-        <Skeleton className="h-72 bg-white/5" />
-        <Skeleton className="h-56 bg-white/5" />
-      </div>
-      <Skeleton className="h-48 bg-white/5" />
-    </div>
-  );
-}
-
 export default function LeaderboardPage() {
   const { currentUser } = useUser();
+  const { tourActive, hubUnlocked } = useOnboarding();
+  const tour = useTourUI();
+  const isTourExperience = tourActive && !hubUnlocked;
+  const metricsTourOpen =
+    tour?.completedActions.has("open-metrics") ||
+    tour?.currentStep?.actionRequired === "open-metrics";
   const [data, setData] = useState<LeaderboardResponse | null>(null);
   const [fullData, setFullData] = useState<LeaderboardResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -454,6 +493,14 @@ export default function LeaderboardPage() {
   const [tab, setTab] = useState<TabValue>("current");
 
   const loadWeekData = () => {
+    if (isTourExperience) {
+      setData(
+        buildTourLeaderboardResponse(currentUser?.name ?? "You"),
+      );
+      setLoading(false);
+      setError(null);
+      return;
+    }
     setLoading(true);
     setError(null);
     fetchLeaderboard(currentUser?.id, "week")
@@ -462,14 +509,26 @@ export default function LeaderboardPage() {
       .finally(() => setLoading(false));
   };
 
-  useEffect(() => { loadWeekData(); }, [currentUser?.id]);
+  useEffect(() => {
+    loadWeekData();
+  }, [currentUser?.id, isTourExperience]);
 
-  if (loading) return <LoadingSkeleton />;
+  if (loading) return <PageLoader variant="leaderboard" />;
 
   if (error) {
     return (
       <div className="space-y-6">
-        <h1 className="text-3xl font-bold tracking-tight">Leaderboard</h1>
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight text-white">
+            Leaderboard
+          </h1>
+          <p
+            id="tour-leaderboard-bonus"
+            className="text-muted-foreground mt-1"
+          >
+            #1 each week gets a bonus. Rankings reset Sunday at 10PM EST.
+          </p>
+        </div>
         <Card className="bg-[#111] border-white/10">
           <CardContent className="flex flex-col items-center justify-center py-16 text-center">
             <AlertCircle className="w-12 h-12 text-red-400 mb-4" />
@@ -495,25 +554,20 @@ export default function LeaderboardPage() {
   const allTimeEntries = data?.allTime?.entries || [];
 
   return (
-    <div className="space-y-6">
-      <h1 className="text-3xl font-bold tracking-tight">Leaderboard</h1>
+    <div id="tour-leaderboard-page" className="space-y-6">
+      <div>
+        <h1 className="text-3xl font-bold tracking-tight text-white">
+          Leaderboard
+        </h1>
+        <p id="tour-leaderboard-bonus" className="text-muted-foreground mt-1">
+          #1 each week gets a bonus. Rankings reset Sunday at 10PM EST.
+        </p>
+      </div>
 
-      {/* Weekly Bonus Banner */}
-      <Card className="bg-[#111] border-yellow-400/30">
-        <CardContent className="py-4 flex items-center gap-3">
-          <Gift className="w-6 h-6 text-yellow-400 shrink-0" />
-          <p className="text-sm text-white">
-            <span className="font-semibold text-yellow-400">
-              Weekly Performance Bonus
-            </span>{" "}
-            &mdash; The #1 applier each week earns a bonus when pay goes out
-            Sunday at 10PM ET!
-          </p>
-        </CardContent>
-      </Card>
-
-      {/* Explainer Card */}
-      <ExplainerCard />
+      <ExplainerCard
+        forceOpen={tourActive ? metricsTourOpen : undefined}
+        onOpen={() => tour?.completeAction("open-metrics")}
+      />
 
       {/* Tabs */}
       <div className="flex gap-2 flex-wrap">
@@ -556,6 +610,10 @@ export default function LeaderboardPage() {
         <button
           onClick={() => {
             setTab("alltime");
+            if (isTourExperience) {
+              setData(buildTourLeaderboardResponse(currentUser?.name ?? "You"));
+              return;
+            }
             if (!fullData) {
               setLoadingAllTime(true);
               fetchLeaderboard(currentUser?.id)
@@ -574,43 +632,37 @@ export default function LeaderboardPage() {
         >
           All Time
         </button>
-        {tab === "last" && (
-          <Badge variant="outline" className="ml-2 text-xs self-center">
-            Final Results
-          </Badge>
-        )}
       </div>
 
       {/* Content based on tab */}
       {tab === "alltime" ? (
         loadingAllTime ? (
-          <div className="flex items-center justify-center py-32">
-            <AnnotatedLoader text="Loading all-time data...">
-              <Grid {...ldrsAnimDefaults} size={58} speed={0.9} />
-            </AnnotatedLoader>
-          </div>
-        ) : <FullRankingsTable entries={allTimeEntries} />
+          <PageLoader
+            variant="leaderboard"
+            text="Loading all-time data..."
+            className="py-32"
+          />
+        ) : (
+          <FullRankingsTable entries={allTimeEntries} />
+        )
       ) : (
-        <>
-          {/* Podium */}
+        <div className="space-y-4">
           <PodiumSection entries={weekEntries} />
-
-          {/* Your stats row (when not in top 3) */}
-          <YourStatsRow entries={weekEntries} />
-
-          {/* Rankings Table (#4+) */}
-          <RankingsTable entries={weekEntries} />
-        </>
+          <div id="tour-leaderboard-table" className="space-y-4 min-h-[48px]">
+            <YourStatsRow entries={weekEntries} />
+            <RankingsTable entries={weekEntries} />
+          </div>
+        </div>
       )}
 
       {/* Team Total Card */}
       {data?.teamTotal && (
-        <Card className="bg-[#111] border-white/10">
+        <Card id="tour-leaderboard-team" className="bg-[#111] border-white/10">
           <CardContent className="py-6">
             <div className="flex items-center gap-2 mb-5">
               <Send className="w-4 h-4 text-primary" />
               <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                Team Applications Sent
+                Total Applications From Everyone
               </p>
             </div>
             <div className="grid grid-cols-3 gap-6">

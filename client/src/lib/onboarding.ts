@@ -1,24 +1,47 @@
+import {
+  isUiPreviewMode,
+  PREVIEW_ONBOARDING_DEFAULT,
+  PREVIEW_NEWBITE_ONBOARDING_DEFAULT,
+  PREVIEW_QUEST_DONE_ONBOARDING_DEFAULT,
+  PREVIEW_NEWBITE_ID,
+  PREVIEW_QUEST_DONE_ID,
+} from "./previewMode";
+import { apiFetch } from "./api";
+
+function previewOnboardingDefaults(memberId: string) {
+  if (memberId === PREVIEW_NEWBITE_ID) return { ...PREVIEW_NEWBITE_ONBOARDING_DEFAULT };
+  if (memberId === PREVIEW_QUEST_DONE_ID) return { ...PREVIEW_QUEST_DONE_ONBOARDING_DEFAULT };
+  return { ...PREVIEW_ONBOARDING_DEFAULT };
+}
+
 export type OnboardingState = {
   questionnaire_completed: boolean;
   call_booked: boolean;
+  tour_completed: boolean;
 };
 
 const defaultState: OnboardingState = {
   questionnaire_completed: false,
   call_booked: false,
+  tour_completed: false,
 };
 
 function storageKey(memberId: string) {
   return `community_onboarding_${memberId}`;
 }
 
-export function loadOnboardingLocal(memberId: string): OnboardingState {
+export function loadOnboardingLocal(
+  memberId: string,
+  previewDefaults?: OnboardingState,
+): OnboardingState {
   try {
     const raw = localStorage.getItem(storageKey(memberId));
-    if (!raw) return { ...defaultState };
+    if (!raw) {
+      return previewDefaults ? { ...previewDefaults } : { ...defaultState };
+    }
     return { ...defaultState, ...JSON.parse(raw) };
   } catch {
-    return { ...defaultState };
+    return previewDefaults ? { ...previewDefaults } : { ...defaultState };
   }
 }
 
@@ -30,15 +53,44 @@ export function saveOnboardingLocal(
 }
 
 export function isHubUnlocked(state: OnboardingState): boolean {
-  return state.call_booked;
+  return state.tour_completed;
+}
+
+export function clearOnboardingLocal(memberId: string): void {
+  try {
+    localStorage.removeItem(storageKey(memberId));
+  } catch {
+    /* ignore */
+  }
 }
 
 export async function fetchOnboarding(
   memberId: string,
 ): Promise<OnboardingState> {
+  const preview = await isUiPreviewMode();
+
+  if (preview) {
+    try {
+      const res = await apiFetch(`/api/members/${memberId}/onboarding`);
+      if (res.ok) {
+        const data: OnboardingState = {
+          ...defaultState,
+          ...((await res.json()) as Partial<OnboardingState>),
+        };
+        saveOnboardingLocal(memberId, data);
+        return data;
+      }
+    } catch {
+      /* use preview defaults */
+    }
+    const seeded = previewOnboardingDefaults(memberId);
+    saveOnboardingLocal(memberId, seeded);
+    return seeded;
+  }
+
   try {
-    const res = await fetch(`/api/members/${memberId}/onboarding`);
-    if (res.ok) return res.json();
+    const res = await apiFetch(`/api/members/${memberId}/onboarding`);
+    if (res.ok) return { ...defaultState, ...((await res.json()) as Partial<OnboardingState>) };
   } catch {
     /* use local */
   }
@@ -53,7 +105,7 @@ export async function updateOnboarding(
   const next = { ...current, ...patch };
   saveOnboardingLocal(memberId, next);
   try {
-    const res = await fetch(`/api/members/${memberId}/onboarding`, {
+    const res = await apiFetch(`/api/members/${memberId}/onboarding`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(patch),

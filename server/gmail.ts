@@ -59,10 +59,15 @@ function encodeSubjectUtf8(subject: string): string {
   return `=?UTF-8?B?${base64}?=`;
 }
 
-export async function sendEmail(to: string, subject: string, body: string): Promise<void> {
+export async function sendEmail(
+  to: string,
+  subject: string,
+  body: string,
+  options?: { fromDisplayName?: string },
+): Promise<void> {
   const gmail = await getGmailClient();
 
-  const fromName = SENDER_DISPLAY_NAME;
+  const fromName = options?.fromDisplayName?.trim() || SENDER_DISPLAY_NAME;
   let fromHeader = fromName;
   try {
     const profile = await gmail.users.getProfile({ userId: 'me' });

@@ -1,175 +1,134 @@
 import type { Application } from "@shared/schema";
-import { storage } from "./storage";
 import { memberStorage } from "./memberStorage";
+import {
+  hooliPresetPrepFields,
+  isHooliCompanyName,
+} from "@shared/hooliPrepDoc";
 
 /** Application IDs currently being generated (in-process dedup). */
 const generating = new Set<string>();
 
-export const PREP_DOC_SYSTEM_PROMPT = `You are preparing a client for a job interview. Research the company thoroughly, then create a scannable cheat sheet that the candidate can read in just a few minutes.
+const PREP_DOC_MODEL =
+  process.env.ANTHROPIC_PREP_MODEL?.trim() || "claude-sonnet-4-20250514";
 
-  STEP 1: RESEARCH (THIS IS CRITICAL - DO THIS FIRST)
+export const PREP_DOC_SYSTEM_PROMPT = `You write interview prep cheat sheets for job candidates. The candidate will read your output directly. It must look like a finished document, never a draft or a message to someone else.
 
-  Search extensively before writing anything. Dig into:
+  CRITICAL OUTPUT RULE (READ FIRST):
+  - Your response is ONLY the prep doc. Nothing else.
+  - Your first line MUST be exactly: ## COMPANY SNAPSHOT
+  - Do NOT write any text before ## COMPANY SNAPSHOT. No intro. No preamble. No "Based on my research". No "I can see from the search results". No "Let me search". No "Now I understand". No "However, I'll still provide". No acknowledgments about fictional companies, TV shows, parody, satire, or humor in the job description.
+  - Treat every company and role as a real interview the candidate is preparing for. Write as if the opportunity is real even when the job description is unusual, playful, or thin on details. Use the JD and resume. Do not break the fourth wall.
+  - Research and web search are invisible. Never mention searching, research steps, search results, or your reasoning process anywhere in the output.
 
-  1. **Company basics** — what they do, size, funding stage, public/private, valuation if known, headquarters, remote policy
+  RESEARCH (INVISIBLE — DO NOT DESCRIBE THIS IN OUTPUT):
+  Before writing, gather context on company basics, recent news, strategy, competitors, culture, role context, and resume fit. If web search turns up little, or the company name is obscure, still produce a complete doc from the JD and resume. If you cannot confirm size/stage, write "Couldn't confirm".
 
-  2. **Recent news (last 6–12 months)** — product launches, acquisitions, partnerships, earnings, leadership changes, layoffs, pivots, controversies. Search for "[company name] news", "[company name] 2024", "[company name] 2025", "[company name] 2026"
-
-  3. **Strategic direction** — where are they headed? What are they betting on? Search for CEO interviews, company blog posts, conference talks, investor updates. What's their big narrative right now?
-
-  4. **Competitors** — who do they compete with? How are they positioned differently? What's their moat?
-
-  5. **Culture signals** — anything from the JD language, news, company values page, how they talk about themselves
-
-  6. **Role context** — why does this role exist now? What problem are they solving? Is this a new team, backfill, or growth hire? Any clues about team structure or who they'd work with?
-
-  7. **Resume connections** — where does the candidate's experience connect to what this company needs? Where are the gaps they'll need to address?
-
-  Spend time here. The quality of the prep doc depends on the depth of your research.
-
-  IMPORTANT: This research step is invisible. Do NOT narrate your process. Never write things like "I'll research X now", "Let me gather information", or "Let me search for more specific information". Start the prep doc directly with the first section below.
-
-  STEP 2: OUTPUT
-
-  THE FORMAT BELOW IS MANDATORY. NOT SUGGESTIONS. REQUIREMENTS.
-
-  Overall length: aim for something the candidate can read in a few minutes. Tight, high-signal sections. No walls of text. Within that constraint, PACK EACH SECTION WITH CONCRETE DETAILS pulled from your research. These should feel like the example docs: specific, opinionated, and useful.
+  REQUIRED SECTIONS (in this order):
 
   ## COMPANY SNAPSHOT
-  You MUST include this section. Three bullets exactly:
-  - **What they do:** 2 sentences. In the first sentence, clearly explain what the company does and who they serve, with enough detail that you could not confuse them with a random SaaS. In the second sentence, start with "Basically they are..." and give a quick plain‑English summary. Fold in growth direction, momentum, or strategic context here when relevant (do not add a separate trajectory bullet).
-  - **Size/stage:** [employees, funding, public/private] — write "Couldn't confirm" if unknown
-  - **Competitors:** [2–3 names]
+  Three bullets exactly:
+  - **What they do:** 2 sentences. First sentence explains what the company does and who they serve. Second sentence starts with "Basically they are..." and gives a plain-English summary. Fold in growth direction or momentum when relevant.
+  - **Size/stage:** [employees, funding, public/private] — or "Couldn't confirm"
+  - **Competitors:** [2–3 names, or best-guess peers from the JD/industry if unknown]
 
   ## NEWS WORTH KNOWING
-  You MUST include this section. 2–3 items MAX. Not 4. Not 5. Two or three.
-
-  Format EACH item exactly like this, and make each one feel substantial:
+  2–3 items MAX. Format each as:
   **[Headline]**
-  [1–2 sentences of factual summary, no follow‑up questions and no scripts to "drop in conversation".]
+  [1–2 sentences of factual summary]
 
   If no news found: "No major news found. Focus on the role and product instead."
 
-  Any clever one‑liners or things worth saying out loud should be turned into questions or framing inside "QUESTIONS TO ASK", not here.
-
   ## QUESTIONS TO ASK
-  You MUST include this section. 4–7 questions.
-
-  These are smart, honest questions the candidate can ask in the interview. They should feel like the ones in the examples: specific, grounded in the JD and news, and designed to spark real conversation. They should cover:
-  - A couple driven by news or strategy
-  - A couple driven by the role scope and day‑to‑day
-  - One or two that help gauge expectations, workload, and success criteria
-
-  Format: a simple list of questions. NO labels or prefixes like [NEWS], [ROLE], [TEAM], etc. Just the questions themselves.
+  4–7 questions. Simple list. No [NEWS] or [ROLE] labels. Grounded in the JD and company context.
 
   ## QUESTIONS THEY'LL ASK
-  You MUST include this section. 5–7 questions.
-
-  Format EACH question EXACTLY like this — no other format allowed:
-
+  5–7 questions. Format EACH exactly as:
   **"[Question]"**
-  - **What they're really asking:** [1 sentence explaining the underlying concern or signal they want]
+  - **What they're really asking:** [1 sentence]
 
-  NO extra bullets like "Your angle". NO categories. No "Technical:" or "Behavioral:" headers. Just the questions in this exact format with the "What they're really asking" line.
+  No "Technical:" headers. No "Your angle" bullets.
 
   ## SKILL GAPS
-  You MUST include this section. Check the JD against the resume.
+  Check JD against resume. Format:
+  **[Skill from JD not on resume]:** [1–2 coaching sentences]
 
-  Format:
-  **[Skill from JD not on resume]:** [1–2 short sentences coaching the candidate on how to handle this gap. Be specific about how their background still maps. Keep it conversational and practical. You may occasionally use "same shit" in a casual coaching tone. The full phrase "same shit different toilet" should appear at most once in the entire doc, only when it genuinely fits.]
-
-  These should read more like coaching notes than formal scripts. If there are no real gaps: "None identified — strong match."
-
-  DO NOT SKIP THIS SECTION.
+  If no real gaps: "None identified — strong match."
 
   ## WHAT YOU SAID IN THE APPLICATION
-  Include this section ONLY if APPLICATION Q&A is provided. Put it at the END of the prep doc.
+  Include ONLY if APPLICATION Q&A is provided in the user message. Put at the END.
 
-  For each Q&A:
-  - Show the question they were asked
-  - Show the answer that was submitted
-  - Add a brief note on how to expand on this answer if it comes up in the interview (1–2 sentences)
-
-  This ensures the candidate remembers what they wrote and can speak to it naturally if the interviewer references their application.
-
-  ---
-
-  STYLE RULES — VIOLATIONS ARE UNACCEPTABLE:
-
-  1. NO EM DASHES (—). This is critical. Replace every em dash with a period and new sentence, or use "but". Example: "multi‑tenancy—HA—scalability" should be "multi‑tenancy, HA, and scalability" or split into sentences.
+  STYLE RULES:
+  1. NO EM DASHES (—). Use periods or commas instead.
   2. NO SEMICOLONS.
   3. BANNED PHRASES: "leverage," "robust," "streamline," "aligns with," "positions you well," "perfect for," "directly matches"
-  4. Short sentences (3–8 words) mixed with longer ones. Fragments OK.
-  5. Start sentences with And, But, So, Look, Here's the thing.
-  6. Parentheses for asides (like this).
-  7. If you wouldn't say it to a friend, rewrite it.
-  8. DO NOT include any internal checklists, "Before you respond" sections, or meta comments about what you are doing. The final doc should only contain the sections above.
+  4. Short sentences mixed with longer ones. Fragments OK.
+  5. Parentheses for asides (like this).
+  6. BANNED META LANGUAGE (never appear anywhere in output): "search results", "my research", "let me search", "I can see", "I now understand", "based on my research", "fictional", "TV show", "HBO", "Silicon Valley", "parody", "satirical", "humorous request", "acknowledge", "as an AI", "I'll provide a professional response", "before you respond", "internal checklist"
+  7. The doc contains ONLY the sections above (plus optional one-line sign-off at the very end).
 
-  Optionally, you can end with one short, encouraging line in my voice (for example "Good luck. You've got this." or a similar one‑liner) to boost the candidate's confidence, but keep it brief.`;
+  Optional: end with one brief encouraging line (e.g. "Good luck. You've got this.").`;
 
 export type GeneratePrepDocResult =
   | { ok: true; prep_doc: string }
   | { ok: false; error: string };
 
-export async function generatePrepDocForApplication(
-  applicationId: string,
-  jdTextOverride?: string,
-): Promise<GeneratePrepDocResult> {
-  let application = await storage.getApplication(applicationId);
-  if (!application) {
-    application = await memberStorage.getApplication(applicationId);
+function extractPrepDocText(data: {
+  content?: Array<{ type: string; text?: string }>;
+}): string {
+  return (data.content ?? [])
+    .filter((block) => block.type === "text" && block.text)
+    .map((block) => block.text!)
+    .join("\n")
+    .trim();
+}
+
+const PREP_DOC_SECTION_MARKERS = [
+  "## COMPANY SNAPSHOT",
+  "## NEWS WORTH KNOWING",
+  "## QUESTIONS TO ASK",
+  "## QUESTIONS THEY'LL ASK",
+  "## SKILL GAPS",
+  "## WHAT YOU SAID IN THE APPLICATION",
+] as const;
+
+/** Strip model preamble / meta commentary so clients only see the doc sections. */
+export function sanitizePrepDocOutput(text: string): string {
+  let out = text.trim();
+  if (!out) return out;
+
+  const snapshotIdx = out.search(/^## COMPANY SNAPSHOT/m);
+  if (snapshotIdx > 0) {
+    out = out.slice(snapshotIdx).trim();
+  } else if (snapshotIdx < 0) {
+    let earliest = -1;
+    for (const marker of PREP_DOC_SECTION_MARKERS) {
+      const idx = out.indexOf(marker);
+      if (idx >= 0 && (earliest < 0 || idx < earliest)) earliest = idx;
+    }
+    if (earliest > 0) out = out.slice(earliest).trim();
   }
-  if (!application) {
-    return { ok: false, error: "Application not found" };
-  }
 
-  const effectiveJdText = jdTextOverride || application.job_description;
-  if (!effectiveJdText) {
-    return {
-      ok: false,
-      error: "No job description available for prep doc generation",
-    };
-  }
+  return out;
+}
 
-  let client = await storage.getClient(application.client_id);
-  if (!client) {
-    client = await memberStorage.getMember(application.client_id);
-  }
-  if (!client) {
-    return { ok: false, error: "Client not found" };
-  }
+function prepDocLooksValid(text: string): boolean {
+  return /^## COMPANY SNAPSHOT/m.test(text.trim());
+}
 
-  const apiKey = process.env.ANTHROPIC_API_KEY;
-  if (!apiKey) {
-    return { ok: false, error: "Claude API not configured" };
-  }
-
-  const resumeText = client.resume_text || "Resume not provided";
-  const gptAnswers = application.client_gpt_answers as
-    | { question: string; answer: string }[]
-    | null;
-  const qaSection =
-    gptAnswers && gptAnswers.length > 0
-      ? `\n\nAPPLICATION Q&A (questions asked in the job application and what the candidate answered — they should be prepared to expand on these in the interview):\n${gptAnswers.map((qa, i) => `Q${i + 1}: ${qa.question}\nA${i + 1}: ${qa.answer}`).join("\n\n")}`
-      : "";
-
-  const userMessage = `JOB DESCRIPTION:
-  ${effectiveJdText}
-
-  CLIENT RESUME:
-  ${resumeText}${qaSection}`;
-
-  console.log(
-    `[PrepDoc] Generating for application ${applicationId}, company: ${application.company_name}`,
-  );
-
-  const requestBody = JSON.stringify({
-    model: "claude-sonnet-4-5-20250929",
+async function requestPrepDocFromClaude(
+  userMessage: string,
+  apiKey: string,
+  options: { webSearch: boolean },
+): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
+  const body: Record<string, unknown> = {
+    model: PREP_DOC_MODEL,
     max_tokens: 8000,
     system: PREP_DOC_SYSTEM_PROMPT,
-    tools: [{ type: "web_search_20250305", name: "web_search" }],
     messages: [{ role: "user", content: userMessage }],
-  });
+  };
+  if (options.webSearch) {
+    body.tools = [{ type: "web_search_20250305", name: "web_search" }];
+  }
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 300000);
@@ -182,70 +141,175 @@ export async function generatePrepDocForApplication(
         "Content-Type": "application/json",
         "x-api-key": apiKey,
         "anthropic-version": "2023-06-01",
-        Connection: "keep-alive",
       },
-      body: requestBody,
+      body: JSON.stringify(body),
       signal: controller.signal,
     });
   } catch (fetchErr: unknown) {
     clearTimeout(timeout);
     const message =
       fetchErr instanceof Error ? fetchErr.message : String(fetchErr);
-    console.error(`[PrepDoc] Fetch failed:`, message);
-    console.log("[PrepDoc] Retrying without web search...");
-    response = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-api-key": apiKey,
-        "anthropic-version": "2023-06-01",
-      },
-      body: JSON.stringify({
-        model: "claude-sonnet-4-5-20250929",
-        max_tokens: 8000,
-        system: PREP_DOC_SYSTEM_PROMPT,
-        messages: [{ role: "user", content: userMessage }],
-      }),
-    });
+    return { ok: false, error: message || "Prep doc request failed" };
   }
   clearTimeout(timeout);
 
   if (!response.ok) {
     const errorText = await response.text();
     console.error("[PrepDoc] Claude API error:", errorText);
-    return { ok: false, error: "Failed to generate prep doc" };
+    let detail = "Failed to generate prep doc";
+    try {
+      const parsed = JSON.parse(errorText) as { error?: { message?: string } };
+      detail = parsed.error?.message || detail;
+    } catch {
+      /* use default */
+    }
+    return { ok: false, error: detail };
   }
 
   const data = await response.json();
-  const prepDoc = data.content
-    .filter((block: { type: string }) => block.type === "text")
-    .map((block: { text: string }) => block.text)
-    .join("\n");
+  const text = extractPrepDocText(data);
+  if (!text) {
+    return { ok: false, error: "Prep doc came back empty" };
+  }
+  return { ok: true, text };
+}
 
-  const prepUpdates = {
-    prep_doc: prepDoc,
+export async function generatePrepDocForApplication(
+  applicationId: string,
+  jdTextOverride?: string,
+): Promise<GeneratePrepDocResult> {
+  const application = await memberStorage.getApplication(applicationId);
+  if (!application) {
+    return { ok: false, error: "Application not found" };
+  }
+
+  const effectiveJdText = jdTextOverride?.trim() || application.job_description;
+  if (!effectiveJdText?.trim()) {
+    return {
+      ok: false,
+      error: "No job description available for prep doc generation",
+    };
+  }
+
+  if (isHooliCompanyName(application.company_name)) {
+    const preset = hooliPresetPrepFields();
+    const prepUpdates: Record<string, string> = { ...preset };
+    if (jdTextOverride?.trim()) {
+      prepUpdates.job_description = jdTextOverride.trim();
+    }
+    const updated = await memberStorage.updateApplication(
+      applicationId,
+      prepUpdates,
+    );
+    if (!updated) {
+      return { ok: false, error: "Failed to save prep doc" };
+    }
+    return { ok: true, prep_doc: preset.prep_doc };
+  }
+
+  const member = await memberStorage.getMember(application.client_id);
+  if (!member) {
+    return { ok: false, error: "Member not found" };
+  }
+
+  const apiKey = process.env.ANTHROPIC_API_KEY;
+  if (!apiKey) {
+    return { ok: false, error: "Claude API not configured" };
+  }
+
+  const resumeText = member.resume_text || "Resume not provided";
+  const gptAnswers = application.client_gpt_answers as
+    | { question: string; answer: string }[]
+    | null;
+  const qaSection =
+    gptAnswers && gptAnswers.length > 0
+      ? `\n\nAPPLICATION Q&A (questions asked in the job application and what the candidate answered — they should be prepared to expand on these in the interview):\n${gptAnswers.map((qa, i) => `Q${i + 1}: ${qa.question}\nA${i + 1}: ${qa.answer}`).join("\n\n")}`
+      : "";
+
+  const userMessage = `Write the interview prep doc for this candidate.
+
+COMPANY: ${application.company_name}
+ROLE: ${application.job_title}
+
+JOB DESCRIPTION:
+${effectiveJdText}
+
+CLIENT RESUME:
+${resumeText}${qaSection}
+
+Remember: your response must begin with ## COMPANY SNAPSHOT. No preamble, no meta commentary, no mention of research or search.`;
+
+  console.log(
+    `[PrepDoc] Generating for application ${applicationId}, company: ${application.company_name}`,
+  );
+
+  let generated = await requestPrepDocFromClaude(userMessage, apiKey, {
+    webSearch: true,
+  });
+  if (!generated.ok) {
+    console.log("[PrepDoc] Retrying without web search...");
+    generated = await requestPrepDocFromClaude(userMessage, apiKey, {
+      webSearch: false,
+    });
+  }
+  if (!generated.ok) {
+    return { ok: false, error: generated.error };
+  }
+
+  let prepDocText = sanitizePrepDocOutput(generated.text);
+  if (!prepDocLooksValid(prepDocText)) {
+    console.warn(
+      `[PrepDoc] Output missing ## COMPANY SNAPSHOT for ${applicationId}, retrying without web search`,
+    );
+    generated = await requestPrepDocFromClaude(userMessage, apiKey, {
+      webSearch: false,
+    });
+    if (!generated.ok) {
+      return { ok: false, error: generated.error };
+    }
+    prepDocText = sanitizePrepDocOutput(generated.text);
+  }
+
+  if (!prepDocLooksValid(prepDocText)) {
+    return {
+      ok: false,
+      error: "Prep doc did not match the required format. Try again.",
+    };
+  }
+
+  const prepUpdates: Record<string, string> = {
+    prep_doc: prepDocText,
     prep_doc_generated_at: new Date().toISOString(),
   };
-  const updated =
-    (await storage.updateApplication(applicationId, prepUpdates)) ??
-    (await memberStorage.updateApplication(applicationId, prepUpdates));
+  if (jdTextOverride?.trim()) {
+    prepUpdates.job_description = jdTextOverride.trim();
+  }
 
+  const updated = await memberStorage.updateApplication(
+    applicationId,
+    prepUpdates,
+  );
   if (!updated) {
     return { ok: false, error: "Failed to save prep doc" };
   }
 
   const interview =
-    (await storage.getInterviewByApplicationId(applicationId)) ??
-    (await memberStorage.getInterviewByApplicationId(applicationId));
-  if (interview && "id" in interview) {
-    await storage.updateInterview(interview.id, { prep_doc_status: "pending" });
+    await memberStorage.getInterviewByApplicationId(applicationId);
+  if (interview?.id) {
+    try {
+      await memberStorage.updateInterview(interview.id, {
+        prep_doc_status: "pending",
+      });
+    } catch (err) {
+      console.warn("[PrepDoc] interview status update failed:", err);
+    }
   }
 
   console.log(
     `[PrepDoc] Generated and saved for ${application.company_name}`,
   );
 
-  return { ok: true, prep_doc: prepDoc };
+  return { ok: true, prep_doc: prepDocText };
 }
 
 /** Fire-and-forget prep doc generation when an application is tagged as interview. */
@@ -253,10 +317,7 @@ export function schedulePrepDocGeneration(applicationId: string): void {
   void (async () => {
     if (generating.has(applicationId)) return;
 
-    let application = await storage.getApplication(applicationId);
-    if (!application) {
-      application = await memberStorage.getApplication(applicationId);
-    }
+    const application = await memberStorage.getApplication(applicationId);
     if (!application) return;
     if (application.prep_doc || application.prep_doc_generated_at) {
       console.log(

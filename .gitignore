@@ -7,3 +7,4 @@ attached_assets/
 .env.local
 .env.production
 .env.*
+!.env.example
